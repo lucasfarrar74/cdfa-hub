@@ -2,6 +2,7 @@ import type { Supplier, Buyer, Meeting, TimeSlot, EventConfig } from '../types';
 import type { ScheduleScore } from './scheduleScoring';
 import { generateId, generateTimeSlots, getEnabledDates } from './timeUtils';
 import { generateOptimizedSchedule } from './scheduleOptimizer';
+import { generateRankedSchedule } from './generateRankedSchedule';
 
 export interface ScheduleResult {
   meetings: Meeting[];
@@ -627,6 +628,11 @@ export function generateSchedule(
   buyers: Buyer[],
   onProgress?: (current: number, total: number) => void
 ): ScheduleResult {
+  // Ranked is deterministic: no candidate sampling, and its own slot assignment.
+  if (config.schedulingStrategy === 'ranked') {
+    return generateRankedSchedule(config, suppliers, buyers);
+  }
+
   // Use optimized path unless explicitly disabled
   if (config.optimizationEnabled !== false) {
     const result = generateOptimizedSchedule(config, suppliers, buyers, {
