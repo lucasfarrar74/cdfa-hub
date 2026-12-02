@@ -17,6 +17,14 @@ export interface RankedScheduleResult extends ScheduleResult {
  * slot count; Stage 2 lays it out, which cannot fail given that cap. Unlike the
  * other strategies this is deterministic, so it bypasses the candidate-
  * evaluation optimizer entirely — there is nothing to sample.
+ *
+ * KNOWN LIMITATION: unlike the other three strategies, this does not honour
+ * `availableFrom`, `availableTo`, or `selectedDays` on a supplier — it packs
+ * into `meetingSlots` by array index with no per-supplier window filtering.
+ * For a multi-day event, `meetingSlots` spans all days and Stage 2 fills day 1
+ * first, so a multi-day ranked event will cram meetings onto day 1 before
+ * touching later days, ignoring `selectedDays` entirely. Currently suitable
+ * for single-day events only. See EventConfigPanel's availability warning.
  */
 export function generateRankedSchedule(
   config: EventConfig,

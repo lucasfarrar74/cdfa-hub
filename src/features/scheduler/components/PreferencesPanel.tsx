@@ -5,18 +5,29 @@ import PreferenceFormPanel from './PreferenceFormPanel';
 import { MAX_RANK, deriveLegacyPreferenceFields, hasRankedPreferences } from '../utils/rankedPreferences';
 
 export default function PreferencesPanel() {
-  const { suppliers, buyers, updateSupplier } = useSchedule();
+  const { suppliers, buyers, updateSupplier, eventConfig } = useSchedule();
   const [selectedSupplier, setSelectedSupplier] = useState<string | null>(
     suppliers.length > 0 ? suppliers[0].id : null
   );
 
   const currentSupplier = suppliers.find(s => s.id === selectedSupplier);
 
-  // Ranked mode once any supplier has ranked data. "Meet everyone" and
-  // "Select All" are hidden here on purpose: in a capacity-capped event they
-  // express no priority at all, so the scheduler would be left to pick
-  // arbitrarily -- which is the exact problem ranking exists to solve.
-  const rankedMode = suppliers.some(hasRankedPreferences);
+  // Ranked mode once any supplier has ranked data, OR once the ranked
+  // strategy is selected -- the latter so a supplier who phones their
+  // rankings in can have them entered by hand instead of being stuck
+  // generating/filling/re-importing a form just to bootstrap the editor.
+  // "Meet everyone" and "Select All" are hidden here on purpose: in a
+  // capacity-capped event they express no priority at all, so the scheduler
+  // would be left to pick arbitrarily -- which is the exact problem ranking
+  // exists to solve.
+  //
+  // Known limitation: this flag is global, not per-supplier. In a mixed
+  // event (some suppliers on ranked forms, some on classic), once ranked
+  // mode is on, classic suppliers' preference controls are not reachable
+  // here. Acceptable for this event, where all 18 suppliers are ranked --
+  // but it should not surprise a future reader.
+  const rankedMode =
+    suppliers.some(hasRankedPreferences) || eventConfig?.schedulingStrategy === 'ranked';
 
   const handlePreferenceChange = (preference: PreferenceType) => {
     if (!selectedSupplier) return;

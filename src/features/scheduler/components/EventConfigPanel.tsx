@@ -26,6 +26,9 @@ export default function EventConfigPanel() {
     eventConfig?.fairnessFloor ?? DEFAULT_FAIRNESS_FLOOR
   );
   const rankedAvailable = suppliers.some(hasRankedPreferences);
+  const suppliersWithAvailabilityLimits = suppliers.filter(
+    s => s.availableFrom || s.availableTo || (s.selectedDays && s.selectedDays.length > 0)
+  );
 
   useEffect(() => {
     if (eventConfig) {
@@ -195,8 +198,8 @@ export default function EventConfigPanel() {
               <option value="efficient">Most Efficient Scheduling</option>
               <option value="spaced">Relatively Spaced Out Scheduling</option>
               <option value="equitable">Equitable Coverage (Full-Day Span)</option>
-              <option value="ranked" disabled={!rankedAvailable}>
-                Ranked Preferences{rankedAvailable ? '' : ' — import ranked forms first'}
+              <option value="ranked">
+                Ranked Preferences
               </option>
             </select>
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -208,6 +211,23 @@ export default function EventConfigPanel() {
                 ? 'Uses supplier rank-order forms. Fills a minimum per supplier first, then spends remaining capacity on top-ranked requests. For events where there is not enough time for every meeting.'
                 : 'Ensures every company\'s meetings span the full day so no one can leave early. Meetings are spread across morning and afternoon.'}
             </p>
+
+            {schedulingStrategy === 'ranked' && !rankedAvailable && (
+              <div className="mt-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-3 text-xs text-amber-800 dark:text-amber-200">
+                No ranked forms have been imported yet. Generating a schedule now would produce an
+                empty schedule. Import ranked forms, or enter ranks by hand in the Preferences tab.
+              </div>
+            )}
+
+            {schedulingStrategy === 'ranked' && suppliersWithAvailabilityLimits.length > 0 && (
+              <div className="mt-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-3 text-xs text-amber-800 dark:text-amber-200">
+                {suppliersWithAvailabilityLimits.length} supplier
+                {suppliersWithAvailabilityLimits.length === 1 ? ' has' : 's have'} an availability
+                window or specific days set. The ranked strategy does not honour availability
+                windows or selected days — those suppliers&apos; meetings must be checked and
+                adjusted by hand after generating.
+              </div>
+            )}
 
             {schedulingStrategy === 'ranked' && (
               <div className="mt-3">

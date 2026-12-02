@@ -1321,6 +1321,7 @@ export function ScheduleProvider({ children }: { children: ReactNode }) {
       suppliers: project.suppliers.map(s => ({
         ...s,
         preferenceList: s.preferenceList.filter(bid => bid !== id),
+        rankedPreferences: s.rankedPreferences?.filter(p => p.buyerId !== id),
       })),
     }));
   }, [updateActiveProject]);
@@ -1370,6 +1371,7 @@ export function ScheduleProvider({ children }: { children: ReactNode }) {
 
       if (data.type === 'error') {
         console.error('Schedule generation error:', data.error);
+        setMutationError(`Schedule generation failed: ${data.error}`);
         setAppState(prev => ({ ...prev, isGenerating: false }));
         setGenerationProgress(null);
         worker.terminate();

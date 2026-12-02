@@ -43,6 +43,7 @@ export default function PreferenceFormPanel() {
   const [importResults, setImportResults] = useState<Array<{
     supplierName: string;
     matched: boolean;
+    form: 'Classic' | 'Ranked';
     meetCount: number;
     excludeCount: number;
     noPrefCount: number;
@@ -186,6 +187,7 @@ export default function PreferenceFormPanel() {
       return {
         supplierName: p.supplierName,
         matched,
+        form: 'Classic' as const,
         meetCount: p.preferences.filter(pr => pr.choice === 'meet').length,
         excludeCount: p.preferences.filter(pr => pr.choice === 'exclude').length,
         noPrefCount: p.preferences.filter(pr => pr.choice === 'no_preference').length,
@@ -198,6 +200,7 @@ export default function PreferenceFormPanel() {
       matched: !!suppliers.find(
         s => s.id === p.supplierId || s.companyName.toLowerCase() === p.supplierName.toLowerCase(),
       ),
+      form: 'Ranked' as const,
       meetCount: p.selectionCount,
       excludeCount: 0,
       noPrefCount: 0,
@@ -225,6 +228,10 @@ export default function PreferenceFormPanel() {
         preference: update.preference,
         preferenceList: update.preferenceList,
         availabilityRestrictions: update.availabilityRestrictions,
+        // A classic form replaces a ranked one wholesale. Leaving rankedPreferences
+        // behind desyncs canSupplierMeetBuyer from the ranked list and silently
+        // disables hard exclude. Use [] not undefined so Firestore round-trips cleanly.
+        ...(supplier.rankedPreferences?.length ? { rankedPreferences: [] } : {}),
       });
     }
 
@@ -449,6 +456,7 @@ export default function PreferenceFormPanel() {
                 <thead className="bg-gray-50 dark:bg-gray-700/50">
                   <tr>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400">Supplier</th>
+                    <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-400">Form</th>
                     <th className="px-4 py-2 text-center text-xs font-medium text-gray-500 dark:text-gray-400">Matched</th>
                     <th className="px-4 py-2 text-right text-xs font-medium text-green-600 dark:text-green-400">Meet</th>
                     <th className="px-4 py-2 text-right text-xs font-medium text-red-600 dark:text-red-400">Exclude</th>
@@ -459,6 +467,17 @@ export default function PreferenceFormPanel() {
                   {importResults.map((r, i) => (
                     <tr key={i}>
                       <td className="px-4 py-2 text-sm text-gray-900 dark:text-gray-100">{r.supplierName}</td>
+                      <td className="px-4 py-2 text-center">
+                        <span
+                          className={`text-xs font-medium px-1.5 py-0.5 rounded ${
+                            r.form === 'Ranked'
+                              ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300'
+                              : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                          }`}
+                        >
+                          {r.form}
+                        </span>
+                      </td>
                       <td className="px-4 py-2 text-center">
                         {r.matched ? (
                           <span className="text-green-600 dark:text-green-400 text-xs font-medium">Yes</span>
