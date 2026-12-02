@@ -15,12 +15,30 @@ import {
   parsePreferenceDocx,
 } from '../utils/preferenceWord';
 import { findBestBuyerMatch } from '../utils/matchBuyer';
+import {
+  generateRankedPreferenceWorkbook,
+  generateAllRankedFormsZip,
+} from '../utils/rankedPreferenceExcel';
+import {
+  isRankedPreferenceWorkbook,
+  parseRankedPreferenceWorkbook,
+  rankedPreferencesToSupplierUpdate,
+  type ParsedRankedPreferences,
+} from '../utils/rankedPreferenceParse';
+import { rankedFormGuidance } from '../utils/rankedPreferences';
+import { generateTimeSlots } from '../utils/timeUtils';
 
 export default function PreferenceFormPanel() {
   const { suppliers, buyers, eventConfig, updateSupplier } = useSchedule();
 
+  // Meeting slots only — break slots cannot hold meetings.
+  const meetingSlotCount = eventConfig
+    ? generateTimeSlots(eventConfig).filter(s => !s.isBreak).length
+    : 0;
+  const guidance = rankedFormGuidance(suppliers.length, buyers.length, meetingSlotCount);
+
   const [mode, setMode] = useState<'generate' | 'import'>('generate');
-  const [format, setFormat] = useState<'word' | 'excel'>('word');
+  const [format, setFormat] = useState<'word' | 'excel' | 'ranked'>('word');
   const [importing, setImporting] = useState(false);
   const [importResults, setImportResults] = useState<Array<{
     supplierName: string;
@@ -29,14 +47,24 @@ export default function PreferenceFormPanel() {
     excludeCount: number;
     noPrefCount: number;
     unmatchedBuyers: number;
+    belowMinimum?: boolean;
+    warnings?: string[];
   }> | null>(null);
   const [parsedFiles, setParsedFiles] = useState<ParsedPreferences[]>([]);
+  const [parsedRanked, setParsedRanked] = useState<ParsedRankedPreferences[]>([]);
   const [generating, setGenerating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleDownloadSingle = async (supplierId: string) => {
     const supplier = suppliers.find(s => s.id === supplierId);
     if (!supplier) return;
+
+    if (format === 'ranked') {
+      const wb = generateRankedPreferenceWorkbook(supplier, buyers, eventConfig, guidance);
+      const safeName = supplier.companyName.replace(/[^a-zA-Z0-9 _-]/g, '').trim();
+      downloadWorkbook(wb, `${safeName} - Ranked Preferences.xlsx`);
+      return;
+    }
 
     if (format === 'word') {
       await downloadPreferenceDoc(supplier, buyers, eventConfig, eventConfig?.name);
@@ -52,6 +80,16 @@ export default function PreferenceFormPanel() {
     setGenerating(true);
 
     try {
+      if (format === 'ranked') {
+        const blob = await generateAllRankedFormsZip(suppliers, buyers, eventConfig, guidance);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Ranked Preference Forms - ${eventConfig?.name || 'Event'}.zip`;
+        a.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
       if (format === 'word') {
         await downloadAllPreferenceDocsZip(suppliers, buyers, eventConfig, eventConfig?.name);
       } else {
@@ -75,6 +113,7 @@ export default function PreferenceFormPanel() {
     setImporting(true);
     setImportResults(null);
     const parsed: ParsedPreferences[] = [];
+    const rankedParsed: ParsedRankedPreferences[] = [];
 
     for (const file of Array.from(files)) {
       try {
@@ -122,9 +161,12 @@ export default function PreferenceFormPanel() {
           // Parse Excel preference form
           const buffer = await file.arrayBuffer();
           const wb = XLSX.read(buffer);
-          const result = parsePreferenceWorkbook(wb, buyers);
-          if (result) {
-            parsed.push(result);
+          if (isRankedPreferenceWorkbook(wb)) {
+            const ranked = parseRankedPreferenceWorkbook(wb, buyers, guidance.minSelections);
+            if (ranked) rankedParsed.push(ranked);
+          } else {
+            const result = parsePreferenceWorkbook(wb, buyers);
+            if (result) parsed.push(result);
           }
         }
       } catch {
@@ -133,6 +175,7 @@ export default function PreferenceFormPanel() {
     }
 
     setParsedFiles(parsed);
+    setParsedRanked(rankedParsed);
     setImporting(false);
 
     // Build preview results
@@ -149,7 +192,21 @@ export default function PreferenceFormPanel() {
         unmatchedBuyers: p.preferences.filter(pr => !pr.buyerId && pr.choice !== 'no_preference').length,
       };
     });
-    setImportResults(results);
+
+    const rankedResults = rankedParsed.map(p => ({
+      supplierName: p.supplierName,
+      matched: !!suppliers.find(
+        s => s.id === p.supplierId || s.companyName.toLowerCase() === p.supplierName.toLowerCase(),
+      ),
+      meetCount: p.selectionCount,
+      excludeCount: 0,
+      noPrefCount: 0,
+      unmatchedBuyers: 0,
+      belowMinimum: p.belowMinimum,
+      warnings: p.warnings,
+    }));
+
+    setImportResults([...results, ...rankedResults]);
 
     // Reset file input
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -170,6 +227,20 @@ export default function PreferenceFormPanel() {
         availabilityRestrictions: update.availabilityRestrictions,
       });
     }
+
+    for (const parsed of parsedRanked) {
+      const supplier = suppliers.find(s => s.id === parsed.supplierId)
+        || suppliers.find(s => s.companyName.toLowerCase() === parsed.supplierName.toLowerCase());
+      if (!supplier) continue;
+
+      const update = rankedPreferencesToSupplierUpdate(parsed);
+      updateSupplier(supplier.id, {
+        rankedPreferences: update.rankedPreferences,
+        preference: update.preference,
+        preferenceList: update.preferenceList,
+      });
+    }
+    setParsedRanked([]);
 
     setParsedFiles([]);
     setImportResults(null);
@@ -256,6 +327,16 @@ export default function PreferenceFormPanel() {
                     >
                       Excel (.xlsx)
                     </button>
+                    <button
+                      onClick={() => setFormat('ranked')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                        format === 'ranked'
+                          ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-gray-100 shadow-sm'
+                          : 'text-gray-500 dark:text-gray-400'
+                      }`}
+                    >
+                      Ranked (.xlsx)
+                    </button>
                   </div>
                   {format === 'word' && (
                     <span className="text-xs text-gray-400 dark:text-gray-500">Professional format with checkboxes</span>
@@ -263,7 +344,24 @@ export default function PreferenceFormPanel() {
                   {format === 'excel' && (
                     <span className="text-xs text-gray-400 dark:text-gray-500">Spreadsheet format, supports auto-import</span>
                   )}
+                  {format === 'ranked' && (
+                    <span className="text-xs text-gray-400 dark:text-gray-500">
+                      Rank top 5 + &quot;also willing&quot; — for oversubscribed events
+                    </span>
+                  )}
                 </div>
+
+                {format === 'ranked' && meetingSlotCount > 0 && (
+                  <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-3 text-xs text-blue-800 dark:text-blue-200">
+                    <span className="font-semibold">
+                      Capacity: {meetingSlotCount} slots × {Math.min(suppliers.length, buyers.length)} concurrent
+                      = {meetingSlotCount * Math.min(suppliers.length, buyers.length)} meetings
+                    </span>{' '}
+                    against {suppliers.length * buyers.length} possible pairings. Each supplier will
+                    get roughly {guidance.expectedMin}–{guidance.expectedMax} of {buyers.length} buyers.
+                    The form asks for {guidance.minSelections} selections minimum.
+                  </div>
+                )}
               </div>
 
               {/* Download all */}
@@ -385,6 +483,22 @@ export default function PreferenceFormPanel() {
               {importResults.some(r => r.unmatchedBuyers > 0) && (
                 <div className="px-4 py-2 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-700 dark:text-amber-300">
                   Some buyer preferences couldn&apos;t be matched to buyers in the system ({importResults.reduce((sum, r) => sum + r.unmatchedBuyers, 0)} total). These preferences will be ignored.
+                </div>
+              )}
+
+              {importResults.some(r => r.belowMinimum) && (
+                <div className="px-4 py-2 bg-red-50 dark:bg-red-900/20 text-xs text-red-700 dark:text-red-300">
+                  <span className="font-semibold">Cannot reach the fairness floor:</span>{' '}
+                  {importResults.filter(r => r.belowMinimum).map(r => r.supplierName).join(', ')}.
+                  These suppliers selected too few buyers. Contact them before the event — unmarked
+                  buyers are never scheduled.
+                </div>
+              )}
+
+              {importResults.some(r => r.warnings && r.warnings.length > 0) && (
+                <div className="px-4 py-2 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                  {importResults.flatMap(r => (r.warnings ?? []).map(w => `${r.supplierName}: ${w}`))
+                    .map((w, i) => <div key={i}>{w}</div>)}
                 </div>
               )}
 
