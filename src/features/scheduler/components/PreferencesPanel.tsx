@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useSchedule } from '../context/ScheduleContext';
 import type { PreferenceType } from '../types';
 import PreferenceFormPanel from './PreferenceFormPanel';
+import { MAX_RANK, deriveLegacyPreferenceFields, hasRankedPreferences } from '../utils/rankedPreferences';
 
 export default function PreferencesPanel() {
   const { suppliers, buyers, updateSupplier } = useSchedule();
@@ -10,6 +11,12 @@ export default function PreferencesPanel() {
   );
 
   const currentSupplier = suppliers.find(s => s.id === selectedSupplier);
+
+  // Ranked mode once any supplier has ranked data. "Meet everyone" and
+  // "Select All" are hidden here on purpose: in a capacity-capped event they
+  // express no priority at all, so the scheduler would be left to pick
+  // arbitrarily -- which is the exact problem ranking exists to solve.
+  const rankedMode = suppliers.some(hasRankedPreferences);
 
   const handlePreferenceChange = (preference: PreferenceType) => {
     if (!selectedSupplier) return;
@@ -32,6 +39,24 @@ export default function PreferencesPanel() {
   const clearAllBuyers = () => {
     if (!selectedSupplier) return;
     updateSupplier(selectedSupplier, { preferenceList: [] });
+  };
+
+  const setBuyerRank = (buyerId: string, rank: number | undefined, willing: boolean) => {
+    if (!currentSupplier) return;
+
+    const others = (currentSupplier.rankedPreferences ?? []).filter(p => p.buyerId !== buyerId);
+    const next = willing || rank !== undefined
+      ? [...others, rank === undefined ? { buyerId } : { buyerId, rank }]
+      : others;
+
+    const sorted = next
+      .slice()
+      .sort((a, b) => (a.rank ?? MAX_RANK + 1) - (b.rank ?? MAX_RANK + 1));
+
+    updateSupplier(currentSupplier.id, {
+      rankedPreferences: sorted,
+      ...deriveLegacyPreferenceFields(sorted),
+    });
   };
 
   if (suppliers.length === 0) {
@@ -71,11 +96,21 @@ export default function PreferencesPanel() {
             >
               <div className="font-medium">{supplier.companyName}</div>
               <div className="text-xs text-gray-500 dark:text-gray-400">
-                {supplier.preference === 'all' && 'Meeting everyone'}
-                {supplier.preference === 'include' &&
-                  `Include list (${supplier.preferenceList.length})`}
-                {supplier.preference === 'exclude' &&
-                  `Exclude list (${supplier.preferenceList.length})`}
+                {rankedMode && hasRankedPreferences(supplier) ? (
+                  <>
+                    {supplier.rankedPreferences!.filter(p => p.rank != null).length} ranked
+                    {' · '}
+                    {supplier.rankedPreferences!.filter(p => p.rank == null).length} willing
+                  </>
+                ) : (
+                  <>
+                    {supplier.preference === 'all' && 'Meeting everyone'}
+                    {supplier.preference === 'include' &&
+                      `Include list (${supplier.preferenceList.length})`}
+                    {supplier.preference === 'exclude' &&
+                      `Exclude list (${supplier.preferenceList.length})`}
+                  </>
+                )}
               </div>
             </button>
           ))}
@@ -94,16 +129,18 @@ export default function PreferencesPanel() {
                 Meeting Preference
               </label>
               <div className="space-y-2">
-                <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
-                  <input
-                    type="radio"
-                    name="preference"
-                    checked={currentSupplier.preference === 'all'}
-                    onChange={() => handlePreferenceChange('all')}
-                    className="text-blue-500"
-                  />
-                  <span>Meet everyone</span>
-                </label>
+                {!rankedMode && (
+                  <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
+                    <input
+                      type="radio"
+                      name="preference"
+                      checked={currentSupplier.preference === 'all'}
+                      onChange={() => handlePreferenceChange('all')}
+                      className="text-blue-500"
+                    />
+                    <span>Meet everyone</span>
+                  </label>
+                )}
                 <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
                   <input
                     type="radio"
@@ -127,7 +164,58 @@ export default function PreferencesPanel() {
               </div>
             </div>
 
-            {currentSupplier.preference !== 'all' && (
+            {rankedMode && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Rank buyers 1&ndash;{MAX_RANK}, or mark &quot;willing&quot;. Unmarked buyers are never
+                  scheduled.
+                </label>
+                <div className="border border-gray-200 dark:border-gray-700 rounded-md max-h-80 overflow-y-auto divide-y divide-gray-200 dark:divide-gray-700">
+                  {buyers.map(buyer => {
+                    const pref = currentSupplier.rankedPreferences?.find(p => p.buyerId === buyer.id);
+                    return (
+                      <div key={buyer.id} className="flex items-center gap-3 px-3 py-2">
+                        <select
+                          value={pref?.rank ?? ''}
+                          onChange={e =>
+                            setBuyerRank(
+                              buyer.id,
+                              e.target.value === '' ? undefined : Number(e.target.value),
+                              false,
+                            )
+                          }
+                          className="w-16 px-2 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                        >
+                          <option value="">&mdash;</option>
+                          {Array.from({ length: MAX_RANK }, (_, i) => i + 1).map(r => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
+                        <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
+                          <input
+                            type="checkbox"
+                            checked={!!pref && pref.rank == null}
+                            disabled={!!pref?.rank}
+                            onChange={e => setBuyerRank(buyer.id, undefined, e.target.checked)}
+                            className="rounded"
+                          />
+                          willing
+                        </label>
+                        <span className="text-sm text-gray-900 dark:text-gray-100 truncate">{buyer.name}</span>
+                        <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                          ({buyer.organization})
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+                  {currentSupplier.rankedPreferences?.length ?? 0} buyer(s) selected
+                </p>
+              </div>
+            )}
+
+            {!rankedMode && currentSupplier.preference !== 'all' && (
               <div>
                 <div className="flex justify-between items-center mb-2">
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -136,12 +224,14 @@ export default function PreferencesPanel() {
                       : 'Select buyers to exclude:'}
                   </label>
                   <div className="space-x-2">
-                    <button
-                      onClick={selectAllBuyers}
-                      className="text-sm text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
-                    >
-                      Select All
-                    </button>
+                    {!rankedMode && (
+                      <button
+                        onClick={selectAllBuyers}
+                        className="text-sm text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                      >
+                        Select All
+                      </button>
+                    )}
                     <button
                       onClick={clearAllBuyers}
                       className="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
