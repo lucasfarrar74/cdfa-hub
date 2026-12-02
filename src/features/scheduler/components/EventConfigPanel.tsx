@@ -2,9 +2,11 @@ import { useState, useEffect, useMemo } from 'react';
 import { useSchedule } from '../context/ScheduleContext';
 import type { EventConfig, Break, SchedulingStrategy } from '../types';
 import { generateId, getDateRange } from '../utils/timeUtils';
+import { DEFAULT_FAIRNESS_FLOOR, hasRankedPreferences } from '../utils/rankedPreferences';
+import CapacityReportPanel from './CapacityReportPanel';
 
 export default function EventConfigPanel() {
-  const { eventConfig, setEventConfig } = useSchedule();
+  const { eventConfig, setEventConfig, suppliers } = useSchedule();
 
   const [name, setName] = useState(eventConfig?.name || '');
   const [startDate, setStartDate] = useState(eventConfig?.startDate || '');
@@ -20,6 +22,10 @@ export default function EventConfigPanel() {
   const [optimizationEnabled, setOptimizationEnabled] = useState(
     eventConfig?.optimizationEnabled !== false // Default true
   );
+  const [fairnessFloor, setFairnessFloor] = useState(
+    eventConfig?.fairnessFloor ?? DEFAULT_FAIRNESS_FLOOR
+  );
+  const rankedAvailable = suppliers.some(hasRankedPreferences);
 
   useEffect(() => {
     if (eventConfig) {
@@ -33,6 +39,7 @@ export default function EventConfigPanel() {
       setDisabledDays(eventConfig.disabledDays || []);
       setSchedulingStrategy(eventConfig.schedulingStrategy);
       setOptimizationEnabled(eventConfig.optimizationEnabled !== false);
+      setFairnessFloor(eventConfig.fairnessFloor ?? DEFAULT_FAIRNESS_FLOOR);
     }
   }, [eventConfig]);
 
@@ -89,6 +96,7 @@ export default function EventConfigPanel() {
       disabledDays: prunedDisabled.length > 0 ? prunedDisabled : undefined,
       schedulingStrategy,
       optimizationEnabled,
+      fairnessFloor,
     };
     setEventConfig(config);
   };
@@ -187,14 +195,39 @@ export default function EventConfigPanel() {
               <option value="efficient">Most Efficient Scheduling</option>
               <option value="spaced">Relatively Spaced Out Scheduling</option>
               <option value="equitable">Equitable Coverage (Full-Day Span)</option>
+              <option value="ranked" disabled={!rankedAvailable}>
+                Ranked Preferences{rankedAvailable ? '' : ' — import ranked forms first'}
+              </option>
             </select>
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {schedulingStrategy === 'efficient'
                 ? 'Packs meetings at the beginning of each day for maximum efficiency.'
                 : schedulingStrategy === 'spaced'
                 ? 'Distributes meetings evenly across all event days to avoid front-loading.'
+                : schedulingStrategy === 'ranked'
+                ? 'Uses supplier rank-order forms. Fills a minimum per supplier first, then spends remaining capacity on top-ranked requests. For events where there is not enough time for every meeting.'
                 : 'Ensures every company\'s meetings span the full day so no one can leave early. Meetings are spread across morning and afternoon.'}
             </p>
+
+            {schedulingStrategy === 'ranked' && (
+              <div className="mt-3">
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Fairness floor (minimum meetings per supplier)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={24}
+                  value={fairnessFloor}
+                  onChange={e => setFairnessFloor(Number(e.target.value))}
+                  className="w-24 border border-gray-300 dark:border-gray-600 rounded-md px-3 py-2 bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Filled first, before remaining capacity is spent on top-ranked requests.
+                  Best effort only: a supplier who marked too few buyers cannot reach it.
+                </p>
+              </div>
+            )}
 
             <label className="flex items-center gap-2 mt-3 cursor-pointer">
               <input
@@ -213,6 +246,8 @@ export default function EventConfigPanel() {
           </div>
         </div>
       </div>
+
+      <CapacityReportPanel />
 
       {isMultiDay && (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-900/50 p-6">
