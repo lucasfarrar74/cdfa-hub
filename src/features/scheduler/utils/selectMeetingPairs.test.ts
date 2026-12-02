@@ -55,25 +55,27 @@ describe('selectMeetingPairs', () => {
     expect(selected.every(p => p.buyerId === 'b1')).toBe(true);
   });
 
-  it('caps a supplier at slotCount even when slotCount is below the floor', () => {
-    // floor (6) is deliberately above slotCount (3) here, so a pass is only
-    // meaningful if the slotCount cap binds on its own -- the earlier cap
-    // test used floor: 6, slotCount: 2 for a 4-buyer supplier, where
-    // effectiveFloor === slotCount and the floor pass alone would already
-    // produce the same result, so it could not tell the two caps apart.
-    const buyers = Array.from({ length: 10 }, (_, i) => makeBuyer(`b${i + 1}`));
+  it('caps a supplier at slotCount via Phase B, past the fairness floor', () => {
+    // floor (2) is BELOW slotCount (4) here, deliberately the opposite of a
+    // "slotCount below floor" arrangement: whenever slotCount < floor,
+    // effectiveFloor = Math.min(floor, slotCount) collapses to slotCount by
+    // construction, so a regression that dropped the slotCount check from
+    // canTake entirely would still land on the same selectedCount and the
+    // test would prove nothing. With floor < slotCount instead, Phase A
+    // stops the supplier at 2 (the floor), and Phase B must then carry it
+    // from 2 up to 4 and no further, even though it has 6 eligible,
+    // uncontested buyers available. If the supplierLoad < slotCount check
+    // in canTake were removed, Phase B would keep going and the supplier
+    // would end up with all 6.
+    const buyers = Array.from({ length: 6 }, (_, i) => makeBuyer(`b${i + 1}`));
     const { selected, diagnostics } = selectMeetingPairs({
       suppliers: [sup('s1', willing(...buyers.map(b => b.id)))],
       buyers,
-      slotCount: 3,
-      floor: 6,
+      slotCount: 4,
+      floor: 2,
     });
-    expect(selected).toHaveLength(3);
-    expect(diagnostics.perSupplier[0].selectedCount).toBe(3);
-    // belowFloor compares against the *effective* (slotCount-clamped) floor,
-    // so it is false here -- the supplier hit the clamped floor of 3 exactly.
-    // The real assertion is selectedCount: the raw requested floor of 6 was
-    // never reached because slotCount (3) capped it first.
+    expect(selected).toHaveLength(4);
+    expect(diagnostics.perSupplier[0].selectedCount).toBe(4);
     expect(diagnostics.perSupplier[0].belowFloor).toBe(false);
   });
 
