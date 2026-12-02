@@ -128,8 +128,11 @@ export function selectMeetingPairs({
   }
 
   // --- Phase B: spend what's left, highest value first. ---
+  // Derived from preferenceValue (rank 1 highest value down to MAX_RANK),
+  // not hardcoded, so a future change to the scoring formula can't silently
+  // empty every tier pool here.
   const tiers = [
-    ...Array.from({ length: MAX_RANK }, (_, i) => MAX_RANK - i), // 5,4,3,2,1
+    ...Array.from({ length: MAX_RANK }, (_, i) => preferenceValue(i + 1)),
     WILLING_VALUE,
   ];
   const allCandidates = suppliers.flatMap(s => bySupplier.get(s.id) ?? []);
@@ -164,7 +167,11 @@ export function selectMeetingPairs({
   const rankHonored: Record<number, { honored: number; requested: number }> = {};
   for (let r = 1; r <= MAX_RANK; r++) rankHonored[r] = { honored: 0, requested: 0 };
   for (const c of allCandidates) {
-    if (c.rank == null) continue;
+    // Guard against out-of-range ranks (e.g. rank: 0 or rank: 7) that can
+    // reach here from a restored/imported project whose data was never
+    // validated against MAX_RANK. Without this guard, rankHonored[c.rank]
+    // is undefined and the next line throws during schedule generation.
+    if (c.rank == null || !rankHonored[c.rank]) continue;
     rankHonored[c.rank].requested += 1;
     if (taken.has(pairKey(c.supplierId, c.buyerId))) rankHonored[c.rank].honored += 1;
   }

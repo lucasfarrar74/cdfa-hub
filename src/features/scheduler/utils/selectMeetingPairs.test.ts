@@ -55,6 +55,28 @@ describe('selectMeetingPairs', () => {
     expect(selected.every(p => p.buyerId === 'b1')).toBe(true);
   });
 
+  it('caps a supplier at slotCount even when slotCount is below the floor', () => {
+    // floor (6) is deliberately above slotCount (3) here, so a pass is only
+    // meaningful if the slotCount cap binds on its own -- the earlier cap
+    // test used floor: 6, slotCount: 2 for a 4-buyer supplier, where
+    // effectiveFloor === slotCount and the floor pass alone would already
+    // produce the same result, so it could not tell the two caps apart.
+    const buyers = Array.from({ length: 10 }, (_, i) => makeBuyer(`b${i + 1}`));
+    const { selected, diagnostics } = selectMeetingPairs({
+      suppliers: [sup('s1', willing(...buyers.map(b => b.id)))],
+      buyers,
+      slotCount: 3,
+      floor: 6,
+    });
+    expect(selected).toHaveLength(3);
+    expect(diagnostics.perSupplier[0].selectedCount).toBe(3);
+    // belowFloor compares against the *effective* (slotCount-clamped) floor,
+    // so it is false here -- the supplier hit the clamped floor of 3 exactly.
+    // The real assertion is selectedCount: the raw requested floor of 6 was
+    // never reached because slotCount (3) capped it first.
+    expect(diagnostics.perSupplier[0].belowFloor).toBe(false);
+  });
+
   it('prefers rank 1 over rank 5 when a buyer is contested', () => {
     const { selected } = selectMeetingPairs({
       suppliers: [sup('s1', ranked('b1')), sup('s2', [{ buyerId: 'b1', rank: 5 }])],
@@ -135,6 +157,41 @@ describe('selectMeetingPairs', () => {
     expect(a).toEqual(b);
   });
 
+  it('is deterministic regardless of array/list ordering (same logical input)', () => {
+    // Calling the function twice on the identical input object (above) only
+    // catches Math.random / Date.now style nondeterminism. It sails right
+    // through dependence on Map/object iteration order or an unstable sort
+    // comparator, because those are deterministic for a given argument
+    // order too. This test keeps the buyerId -> rank mapping identical per
+    // supplier but reorders the suppliers array, the buyers array, and each
+    // supplier's rankedPreferences list, and checks the result is the same
+    // SET of pairs (order of discovery may legitimately differ).
+    const buyerIds = ['b1', 'b2', 'b3', 'b4'];
+    const supplierIds = ['s1', 's2', 's3'];
+    const prefsFor = () => ranked(...buyerIds);
+
+    const baseline = selectMeetingPairs({
+      suppliers: supplierIds.map(id => sup(id, prefsFor())),
+      buyers: buyerIds.map(id => makeBuyer(id)),
+      slotCount: 4,
+      floor: 2,
+    }).selected;
+
+    const reorderedBuyerIds = [...buyerIds].reverse();
+    const reorderedSupplierIds = [supplierIds[2], supplierIds[0], supplierIds[1]];
+
+    const reordered = selectMeetingPairs({
+      suppliers: reorderedSupplierIds.map(id => sup(id, [...prefsFor()].reverse())),
+      buyers: reorderedBuyerIds.map(id => makeBuyer(id)),
+      slotCount: 4,
+      floor: 2,
+    }).selected;
+
+    const toKeySet = (pairs: { supplierId: string; buyerId: string }[]) =>
+      pairs.map(p => `${p.supplierId}|${p.buyerId}`).sort();
+    expect(toKeySet(reordered)).toEqual(toKeySet(baseline));
+  });
+
   it('never selects the same pair twice, even if the form repeats a buyer', () => {
     const { selected } = selectMeetingPairs({
       suppliers: [sup('s1', [{ buyerId: 'b1', rank: 1 }, { buyerId: 'b1', rank: 2 }])],
@@ -160,13 +217,45 @@ describe('selectMeetingPairs', () => {
       floor: 6,
     });
 
-    // Capacity ceiling is 12 x 15 = 180; selection must not exceed it.
-    expect(selected.length).toBeLessThanOrEqual(180);
-    // Every supplier should clear the floor given 13 eligible buyers each.
+    // True ceiling: only b1-b13 ever appear in any supplier's preferences
+    // (slice(0,5) ranked + slice(5,13) willing = b1..b13); b14 and b15 are on
+    // nobody's form, so the cap is min(18 suppliers, 13 eligible buyers) x 12
+    // slots = 156, not the naive 18x15 or 12x15 pairing counts. Verified
+    // empirically at exactly 156 for this fixture; the lower bound guards
+    // against a regression (e.g. Phase B silently selecting nothing) that
+    // would leave the selection stuck at the floor alone (18 x 6 = 108).
+    expect(selected.length).toBeLessThanOrEqual(156);
+    expect(selected.length).toBeGreaterThanOrEqual(150);
+    // Every supplier should clear the floor given 13 eligible buyers each,
+    // and none may exceed the slot count.
+    const perSupplier = new Map<string, number>();
+    for (const p of selected) perSupplier.set(p.supplierId, (perSupplier.get(p.supplierId) ?? 0) + 1);
     expect(diagnostics.perSupplier.every(d => d.selectedCount >= 6)).toBe(true);
+    expect([...perSupplier.values()].every(n => n <= 12)).toBe(true);
     // No buyer may be over the slot count.
     const perBuyer = new Map<string, number>();
     for (const p of selected) perBuyer.set(p.buyerId, (perBuyer.get(p.buyerId) ?? 0) + 1);
     expect([...perBuyer.values()].every(n => n <= 12)).toBe(true);
+  });
+
+  it('does not throw on an out-of-range rank from unvalidated imported data', () => {
+    // The Excel import path validates ranks, but a project restored via
+    // importProjectFromJSON on the Backup page is only type-asserted, not
+    // validated -- so rank: 0 or rank: 7 (outside 1..MAX_RANK) can reach here.
+    // rankHonored is pre-populated only for 1..MAX_RANK, so indexing it with
+    // an out-of-range rank must not throw.
+    expect(() =>
+      selectMeetingPairs({
+        suppliers: [
+          sup('s1', [
+            { buyerId: 'b1', rank: 0 },
+            { buyerId: 'b2', rank: 7 },
+          ]),
+        ],
+        buyers: [makeBuyer('b1'), makeBuyer('b2')],
+        slotCount: 12,
+        floor: 6,
+      }),
+    ).not.toThrow();
   });
 });
