@@ -60,6 +60,18 @@ describe('assignPairsToSlots', () => {
     );
   });
 
+  it('throws rather than silently dropping a meeting when selected contains a duplicate pair', () => {
+    // Stage 1 dedupes today, so this is latent -- but a future manual-override
+    // path or JSON re-import could hand this function a duplicate, and
+    // `unplaced` is keyed by (supplierId, buyerId) so it cannot detect the
+    // drop: the duplicate's Meeting is silently lost while `unplaced` still
+    // reads as empty. The postcondition count check catches it instead.
+    const selected = [pair('s1', 'b1'), pair('s1', 'b1'), pair('s1', 'b2')];
+    expect(() => assignPairsToSlots({ selected, meetingSlots: slots(12) })).toThrow(
+      /placed 2 of 3 pairs/,
+    );
+  });
+
   it('marks every meeting as scheduled with a unique id', () => {
     const selected = [pair('s1', 'b1'), pair('s1', 'b2')];
     const { meetings } = assignPairsToSlots({ selected, meetingSlots: slots(12) });
@@ -73,6 +85,14 @@ describe('assignPairsToSlots', () => {
     // an uncapped version of this fixture puts some buyers at degree 13,
     // which is pigeonhole-impossible to place in 12 slots regardless of
     // algorithm.
+    //
+    // This fixture is also the real defence against a greedy maximum-matching
+    // scheduler, not the 4-pair Koenig counterexample below. Capping pushes
+    // delta to exactly 12 = slotCount, with zero slack; greedy needs ~20 slots
+    // here and fails loudly, whereas it happens to pass the 4-pair fixture
+    // (two of its three maximum matchings leave a solvable remainder, and
+    // Kuhn's finds one of those). Do not "simplify" this fixture to something
+    // slacker -- that would silently remove the only test that catches greedy.
     const selected: SelectedPair[] = [];
     const sLoad = new Map<string, number>();
     const bLoad = new Map<string, number>();
@@ -134,6 +154,15 @@ describe('assignPairsToSlots', () => {
       expect(unplaced, `trial ${trial} left pairs unplaced`).toEqual([]);
       expect(meetings, `trial ${trial} lost meetings`).toHaveLength(selected.length);
       expect(findAllDoubleBookings(meetings), `trial ${trial} double-booked`).toEqual([]);
+
+      // slotCount (12) is deliberately slacker than most trials' delta, so
+      // without this assertion a scheduler that uses more than delta slots
+      // (e.g. greedy maximum matching) would still pass every check above.
+      const delta = Math.max(...sLoad.values(), ...bLoad.values());
+      expect(
+        new Set(meetings.map(m => m.timeSlotId)).size,
+        `trial ${trial} used more than delta slots`,
+      ).toBeLessThanOrEqual(delta);
     }
   });
 });

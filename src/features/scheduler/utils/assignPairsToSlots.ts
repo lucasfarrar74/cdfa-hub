@@ -150,5 +150,18 @@ export function assignPairsToSlots({
   const placed = new Set(meetings.map(m => `${m.supplierId}|${m.buyerId}`));
   const unplaced = selected.filter(p => !placed.has(`${p.supplierId}|${p.buyerId}`));
 
+  // Postcondition: `unplaced` is keyed by (supplierId, buyerId), so a
+  // duplicate pair in `selected` (e.g. from a future manual-override path or
+  // a JSON re-import that was never deduped) would inflate `mult` but only
+  // ever store one real pair per cell, silently dropping the duplicate's
+  // Meeting while `unplaced` still reads as empty. Catch every class of
+  // silent loss here, including ones not yet imagined, rather than trust
+  // `unplaced` alone.
+  if (meetings.length !== selected.length) {
+    throw new Error(
+      `assignPairsToSlots: placed ${meetings.length} of ${selected.length} pairs (duplicate pairs in input?)`,
+    );
+  }
+
   return { meetings, unplaced };
 }
