@@ -19,6 +19,14 @@ export function generateRankedPreferenceWorkbook(
 ): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
 
+  const willingCount = Math.max(0, guidance.minSelections - guidance.rankDepth);
+  const rankInstruction =
+    willingCount > 0
+      ? `Rank your top ${guidance.rankDepth} AND mark at least ${willingCount} more as ` +
+        `"also willing" (${guidance.minSelections} minimum) or we cannot fill your schedule.`
+      : `Rank your top ${guidance.rankDepth} (${guidance.minSelections} minimum) or we cannot ` +
+        `fill your schedule.`;
+
   const prefData: (string | number)[][] = [
     ['MEETING PREFERENCE FORM — RANKED'],
     [],
@@ -33,11 +41,7 @@ export function generateRankedPreferenceWorkbook(
       `There is not enough time for every meeting: you will receive roughly ` +
         `${guidance.expectedMin}-${guidance.expectedMax} of ${buyers.length}.`,
     ],
-    [
-      `Rank your top ${MAX_RANK} AND mark at least ` +
-        `${guidance.minSelections - MAX_RANK} more as "also willing" ` +
-        `(${guidance.minSelections} minimum) or we cannot fill your schedule.`,
-    ],
+    [rankInstruction],
     [],
     ['Buyer Name', 'Organization', RANKED_HEADER_RANK, 'ALSO WILLING (X)', '__BUYER_ID__'],
   ];

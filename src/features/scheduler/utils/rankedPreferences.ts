@@ -48,6 +48,8 @@ export interface RankedFormGuidance {
   expectedMin: number;
   expectedMax: number;
   minSelections: number;
+  /** How many buyers the form actually asks to be ranked: min(MAX_RANK, buyerCount). */
+  rankDepth: number;
 }
 
 export function rankedFormGuidance(
@@ -55,11 +57,18 @@ export function rankedFormGuidance(
   buyerCount: number,
   slotCount: number,
 ): RankedFormGuidance {
+  const rankDepth = Math.min(MAX_RANK, buyerCount);
   const capacity = slotCount * Math.min(supplierCount, buyerCount);
-  const perSupplier = supplierCount > 0 ? capacity / supplierCount : 0;
+  const rawPerSupplier = supplierCount > 0 ? capacity / supplierCount : 0;
+  // A supplier cannot meet more buyers than exist, so clamp before deriving
+  // the expected range — otherwise expectedMin can exceed expectedMax.
+  const perSupplier = Math.min(rawPerSupplier, buyerCount);
+  const expectedMax = Math.min(buyerCount, Math.ceil(perSupplier));
+  const expectedMin = Math.min(expectedMax, Math.max(1, Math.floor(perSupplier * 0.85)));
   return {
-    expectedMin: Math.max(1, Math.floor(perSupplier * 0.85)),
-    expectedMax: Math.min(buyerCount, Math.ceil(perSupplier)),
-    minSelections: Math.min(buyerCount, MAX_RANK + 3),
+    expectedMin,
+    expectedMax,
+    minSelections: Math.min(buyerCount, rankDepth + 3),
+    rankDepth,
   };
 }

@@ -64,10 +64,27 @@ describe('rankedFormGuidance', () => {
       expectedMin: 8,
       expectedMax: 10,
       minSelections: 8,
+      rankDepth: 5,
     });
   });
 
   it('never asks for more selections than there are buyers', () => {
     expect(rankedFormGuidance(3, 4, 6).minSelections).toBeLessThanOrEqual(4);
+  });
+
+  it('never inverts the expected range, even when raw per-supplier capacity exceeds buyerCount', () => {
+    const guidance = rankedFormGuidance(3, 4, 6);
+    expect(guidance.expectedMin).toBeLessThanOrEqual(guidance.expectedMax);
+    expect(guidance).toEqual({
+      expectedMin: 3,
+      expectedMax: 4,
+      minSelections: 4,
+      rankDepth: 4,
+    });
+  });
+
+  it('caps rankDepth at buyerCount when there are fewer buyers than MAX_RANK', () => {
+    const guidance = rankedFormGuidance(5, 3, 4);
+    expect(guidance.rankDepth).toBe(3);
   });
 });

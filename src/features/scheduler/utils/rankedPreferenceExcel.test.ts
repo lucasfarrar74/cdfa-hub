@@ -69,3 +69,21 @@ describe('generateRankedPreferenceWorkbook', () => {
     expect(meta![3]).toBe(RANKED_FORM_VERSION);
   });
 });
+
+describe('generateRankedPreferenceWorkbook with fewer buyers than MAX_RANK', () => {
+  // Guidance computed from the SAME 3-buyer event (not borrowed from the
+  // 18/15/12 Dec 10 event) — this is what the earlier tests missed.
+  const smallBuyers = [makeBuyer('c1'), makeBuyer('c2'), makeBuyer('c3')];
+  const smallGuidance = rankedFormGuidance(5, 3, 4);
+
+  it('never renders a negative "also willing" count and never claims "top 5"', () => {
+    const text = rowsOf(
+      generateRankedPreferenceWorkbook(makeSupplier(), smallBuyers, null, smallGuidance),
+    )
+      .flat()
+      .join(' ');
+    expect(text).not.toMatch(/\s-\d+/);
+    expect(text).not.toContain('top 5');
+    expect(text).toContain(`top ${smallGuidance.rankDepth}`);
+  });
+});
