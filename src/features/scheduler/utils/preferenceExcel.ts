@@ -18,7 +18,7 @@ export interface ParsedPreferences {
 
 // --- Generation ---
 
-function buildTimeSlotRows(eventConfig: EventConfig): string[][] {
+export function buildTimeSlotRows(eventConfig: EventConfig): string[][] {
   const rows: string[][] = [];
   const start = new Date(`2000-01-01T${eventConfig.startTime}`);
   const end = new Date(`2000-01-01T${eventConfig.endTime}`);
@@ -101,41 +101,46 @@ export function generatePreferenceWorkbook(
   XLSX.utils.book_append_sheet(wb, prefSheet, 'Preferences');
 
   // --- Sheet 2: Availability ---
-  if (eventConfig) {
-    const availData: string[][] = [
-      ['AVAILABILITY / SCHEDULE RESTRICTIONS'],
-      [],
-      ['Supplier:', supplier.companyName],
-      [],
-      ['Instructions: Mark any time slots where you are NOT available with an "X" in the "Unavailable" column.'],
-      ['You may also add notes (e.g., "arriving late", "must leave by 3pm").'],
-      [],
-      ['Date', 'Time Slot', 'Unavailable (X)', 'Notes'],
-    ];
-
-    const slotRows = buildTimeSlotRows(eventConfig);
-    for (const row of slotRows) {
-      // row is [dateStr, timeRange, '', '', dateISO] - only push first 4
-      availData.push([row[0], row[1], '', '']);
-    }
-
-    availData.push([]);
-    availData.push(['Additional Notes:']);
-    availData.push(['']);
-
-    const availSheet = XLSX.utils.aoa_to_sheet(availData);
-    availSheet['!cols'] = [
-      { wch: 20 }, // Date
-      { wch: 22 }, // Time Slot
-      { wch: 16 }, // Unavailable
-      { wch: 40 }, // Notes
-    ];
-    availSheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }];
-
-    XLSX.utils.book_append_sheet(wb, availSheet, 'Availability');
-  }
+  appendAvailabilitySheet(wb, supplier, eventConfig);
 
   return wb;
+}
+
+/**
+ * Append the shared "Availability" sheet to a workbook. Used by both the
+ * classic and ranked preference forms — the availability half is identical.
+ */
+export function appendAvailabilitySheet(
+  wb: XLSX.WorkBook,
+  supplier: Supplier,
+  eventConfig: EventConfig | null,
+): void {
+  if (!eventConfig) return;
+
+  const availData: string[][] = [
+    ['AVAILABILITY / SCHEDULE RESTRICTIONS'],
+    [],
+    ['Supplier:', supplier.companyName],
+    [],
+    ['Instructions: Mark any time slots where you are NOT available with an "X" in the "Unavailable" column.'],
+    ['You may also add notes (e.g., "arriving late", "must leave by 3pm").'],
+    [],
+    ['Date', 'Time Slot', 'Unavailable (X)', 'Notes'],
+  ];
+
+  for (const row of buildTimeSlotRows(eventConfig)) {
+    availData.push([row[0], row[1], '', '']);
+  }
+
+  availData.push([]);
+  availData.push(['Additional Notes:']);
+  availData.push(['']);
+
+  const availSheet = XLSX.utils.aoa_to_sheet(availData);
+  availSheet['!cols'] = [{ wch: 20 }, { wch: 22 }, { wch: 16 }, { wch: 40 }];
+  availSheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }];
+
+  XLSX.utils.book_append_sheet(wb, availSheet, 'Availability');
 }
 
 export function downloadWorkbook(wb: XLSX.WorkBook, filename: string): void {
