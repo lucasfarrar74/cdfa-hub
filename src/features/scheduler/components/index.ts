@@ -1,5 +1,6 @@
 export { default as ActivityFeed } from './ActivityFeed';
 export { default as AddMeetingPanel } from './AddMeetingPanel';
+export { default as BelowFloorBanner } from './BelowFloorBanner';
 export { default as BumpPreviewModal } from './BumpPreviewModal';
 export { default as ConflictSummaryPanel } from './ConflictSummaryPanel';
 export { default as ConflictWarningModal } from './ConflictWarningModal';

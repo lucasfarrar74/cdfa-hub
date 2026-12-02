@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { ScheduleProvider, useSchedule } from '../features/scheduler/context/ScheduleContext';
 import { ThemeProvider } from '../features/scheduler/context/ThemeContext';
 import {
+  BelowFloorBanner,
   EventConfigPanel,
   ParticipantsPanel,
   PreferencesPanel,
@@ -165,6 +166,7 @@ function SchedulerContent() {
           {activeTab === 'schedule' && (
             <div className="space-y-6">
               <ScheduleIntegrityBanner />
+              <BelowFloorBanner />
               <SchedulePanel />
               <ExportPanel />
             </div>
