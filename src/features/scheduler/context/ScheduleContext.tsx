@@ -1321,7 +1321,14 @@ export function ScheduleProvider({ children }: { children: ReactNode }) {
       suppliers: project.suppliers.map(s => ({
         ...s,
         preferenceList: s.preferenceList.filter(bid => bid !== id),
-        rankedPreferences: s.rankedPreferences?.filter(p => p.buyerId !== id),
+        // Conditional spread, not `s.rankedPreferences?.filter(...)` directly:
+        // the latter would set the key to `undefined` for every classic
+        // supplier, and Firestore's validator rejects undefined field values
+        // (ignoreUndefinedProperties is not set — see firebase.ts), which
+        // would break cloud sync for classic projects.
+        ...(s.rankedPreferences
+          ? { rankedPreferences: s.rankedPreferences.filter(p => p.buyerId !== id) }
+          : {}),
       })),
     }));
   }, [updateActiveProject]);

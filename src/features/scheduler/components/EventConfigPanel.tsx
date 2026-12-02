@@ -214,8 +214,9 @@ export default function EventConfigPanel() {
 
             {schedulingStrategy === 'ranked' && !rankedAvailable && (
               <div className="mt-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-3 text-xs text-amber-800 dark:text-amber-200">
-                No ranked forms have been imported yet. Generating a schedule now would produce an
-                empty schedule. Import ranked forms, or enter ranks by hand in the Preferences tab.
+                No ranked preference forms have been imported yet, so generating now would produce
+                an empty schedule. Import ranked forms, or click Save Configuration below and then
+                enter ranks by hand in the Preferences tab.
               </div>
             )}
 
