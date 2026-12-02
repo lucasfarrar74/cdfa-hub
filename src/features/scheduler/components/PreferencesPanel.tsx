@@ -124,12 +124,12 @@ export default function PreferencesPanel() {
               Preferences for {currentSupplier.companyName}
             </h2>
 
-            <div className="mb-6">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Meeting Preference
-              </label>
-              <div className="space-y-2">
-                {!rankedMode && (
+            {!rankedMode && (
+              <div className="mb-6">
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                  Meeting Preference
+                </label>
+                <div className="space-y-2">
                   <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
                     <input
                       type="radio"
@@ -140,29 +140,29 @@ export default function PreferencesPanel() {
                     />
                     <span>Meet everyone</span>
                   </label>
-                )}
-                <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
-                  <input
-                    type="radio"
-                    name="preference"
-                    checked={currentSupplier.preference === 'include'}
-                    onChange={() => handlePreferenceChange('include')}
-                    className="text-blue-500"
-                  />
-                  <span>Meet only selected buyers</span>
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
-                  <input
-                    type="radio"
-                    name="preference"
-                    checked={currentSupplier.preference === 'exclude'}
-                    onChange={() => handlePreferenceChange('exclude')}
-                    className="text-blue-500"
-                  />
-                  <span>Meet everyone except selected buyers</span>
-                </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
+                    <input
+                      type="radio"
+                      name="preference"
+                      checked={currentSupplier.preference === 'include'}
+                      onChange={() => handlePreferenceChange('include')}
+                      className="text-blue-500"
+                    />
+                    <span>Meet only selected buyers</span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer text-gray-900 dark:text-gray-100">
+                    <input
+                      type="radio"
+                      name="preference"
+                      checked={currentSupplier.preference === 'exclude'}
+                      onChange={() => handlePreferenceChange('exclude')}
+                      className="text-blue-500"
+                    />
+                    <span>Meet everyone except selected buyers</span>
+                  </label>
+                </div>
               </div>
-            </div>
+            )}
 
             {rankedMode && (
               <div>
@@ -224,14 +224,12 @@ export default function PreferencesPanel() {
                       : 'Select buyers to exclude:'}
                   </label>
                   <div className="space-x-2">
-                    {!rankedMode && (
-                      <button
-                        onClick={selectAllBuyers}
-                        className="text-sm text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
-                      >
-                        Select All
-                      </button>
-                    )}
+                    <button
+                      onClick={selectAllBuyers}
+                      className="text-sm text-blue-500 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                    >
+                      Select All
+                    </button>
                     <button
                       onClick={clearAllBuyers}
                       className="text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
