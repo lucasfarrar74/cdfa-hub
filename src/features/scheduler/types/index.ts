@@ -27,6 +27,14 @@ export interface Supplier {
   availableFrom?: string;  // HH:mm — earliest time this supplier can meet (e.g. "09:00")
   availableTo?: string;    // HH:mm — latest time this supplier can meet (e.g. "14:00")
 
+  /**
+   * Ranked + "also willing" buyer selections from a ranked preference form.
+   * A buyer absent from this list is a HARD EXCLUDE and is never scheduled.
+   * When set, `preference`/`preferenceList` are derived via
+   * deriveLegacyPreferenceFields() so existing consumers keep working.
+   */
+  rankedPreferences?: BuyerPreference[];
+
 }
 
 export interface Buyer {
@@ -38,9 +46,16 @@ export interface Buyer {
   color?: string; // Hex color for schedule grid display
 }
 
+/** One buyer a supplier selected on a ranked preference form. */
+export interface BuyerPreference {
+  buyerId: string;
+  /** 1..MAX_RANK, lower = higher priority. Absent means the "also willing" tier. */
+  rank?: number;
+}
+
 export type PreferenceType = 'all' | 'include' | 'exclude';
 
-export type SchedulingStrategy = 'efficient' | 'spaced' | 'equitable';
+export type SchedulingStrategy = 'efficient' | 'spaced' | 'equitable' | 'ranked';
 
 export interface TimeSlot {
   id: string;
@@ -96,6 +111,8 @@ export interface EventConfig {
   schedulingStrategy: SchedulingStrategy;
   optimizationEnabled?: boolean;  // Evaluate multiple candidates to minimize gaps (default true)
   candidateCount?: number;        // Number of candidates to evaluate (default 10)
+  /** Minimum meetings per supplier the 'ranked' strategy aims for. Default 6. */
+  fairnessFloor?: number;
 }
 
 // Legacy EventConfig for migration
