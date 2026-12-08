@@ -18,6 +18,12 @@ export interface ParsedRankedPreferences {
   selectionCount: number;
   /** True when selectionCount is below the event's required minimum. */
   belowMinimum: boolean;
+  /**
+   * Selections that survived only because the parser interpreted an imperfect
+   * cell -- a rank past the top MAX_RANK, an ordinal like "1st", unreadable
+   * text. 0 means the form needed no interpreting.
+   */
+  recoveredCount: number;
   warnings: string[];
 }
 
@@ -37,10 +43,65 @@ export function isRankedPreferenceWorkbook(wb: XLSX.WorkBook): boolean {
   return !!rows && headerRowIndex(rows) >= 0;
 }
 
+/**
+ * Text a supplier writes to mean "no". Any other content is read as interest.
+ *
+ * The whole point of this module is that an expression of interest must never
+ * be silently discarded: a dropped selection becomes a hard exclude, and the
+ * supplier loses a meeting they asked for without anyone noticing. So the
+ * recognition is deliberately wide, and the failure mode is an unwanted
+ * meeting the operator can see and cancel.
+ */
+const NEGATIONS = new Set(['-', '–', '—', 'no', 'n', 'none', 'n/a', 'na', 'false', 'nil']);
+
+/**
+ * The willing column is checkbox-like, so "0" there means no. In the rank
+ * column "0" is a number that happens to be out of range, which is far more
+ * likely a numbering slip than a refusal -- so it stays a selection.
+ */
+const WILLING_NEGATIONS = new Set([...NEGATIONS, '0']);
+
+/** Any content in the willing column is a mark unless it explicitly says no. */
 const isMarked = (val: unknown): boolean => {
-  const v = String(val ?? '').trim().toUpperCase();
-  return v === 'X' || v === 'YES' || v === 'Y' || v === '1' || v === 'TRUE' || v === '✓';
+  const v = String(val ?? '').trim();
+  return v !== '' && !WILLING_NEGATIONS.has(v.toLowerCase());
 };
+
+interface RankCell {
+  /** A usable rank in 1..MAX_RANK, if one could be read. */
+  rank?: number;
+  /**
+   * The cell expressed interest, whether or not a usable rank came out of it.
+   * This is what promotes a row to "also willing" instead of discarding it.
+   */
+  hadContent: boolean;
+  /** Set when the cell needed interpreting, which also makes it count as recovered. */
+  note?: string;
+}
+
+/** Read whatever a human put in the rank column. */
+function parseRankCell(raw: unknown): RankCell {
+  const text = String(raw ?? '').trim();
+  if (text === '' || NEGATIONS.has(text.toLowerCase())) return { hadContent: false };
+
+  // A decimal is genuinely ambiguous ("1.5" could mean 1, 2, or between them).
+  // Reading it as 1 would invent a top preference, so it stays willing.
+  if (/\d\.\d/.test(text)) {
+    return { hadContent: true, note: `rank "${text}" is not a whole number` };
+  }
+
+  const match = text.match(/-?\d+/);
+  if (!match) return { hadContent: true, note: `rank "${text}" could not be read as a number` };
+
+  const n = Number(match[0]);
+  if (n < 1 || n > MAX_RANK) {
+    return { hadContent: true, note: `ranked ${n}, beyond the top ${MAX_RANK}` };
+  }
+  // In range. Note it only if the cell held more than the bare number.
+  return text === String(n)
+    ? { rank: n, hadContent: true }
+    : { rank: n, hadContent: true, note: `read "${text}" as rank ${n}` };
+}
 
 export function parseRankedPreferenceWorkbook(
   wb: XLSX.WorkBook,
@@ -68,6 +129,7 @@ export function parseRankedPreferenceWorkbook(
   const warnings: string[] = [];
   const preferences: ParsedRankedPreferences['preferences'] = [];
   const seenRanks = new Map<number, string>();
+  let recoveredCount = 0;
 
   for (let i = headerIdx + 1; i < rows.length; i++) {
     const row = rows[i];
@@ -89,26 +151,29 @@ export function parseRankedPreferenceWorkbook(
       buyer = match ? buyers.find(b => b.id === match.id) : undefined;
     }
 
-    const rawRank = String(row[2] ?? '').trim();
+    const cell = parseRankCell(row[2]);
     const willingMarked = isMarked(row[3]);
+    const rank = cell.rank;
 
-    let rank: number | undefined;
-    if (rawRank !== '') {
-      const n = Number(rawRank);
-      if (!Number.isFinite(n)) {
-        warnings.push(`${buyerName}: rank "${rawRank}" is not a number — ignored.`);
-      } else if (!Number.isInteger(n) || n < 1 || n > MAX_RANK) {
-        warnings.push(`${buyerName}: rank ${rawRank} is outside 1-${MAX_RANK} — ignored.`);
+    if (cell.note) {
+      // Say what happened, never "ignored": the whole failure this guards
+      // against is an operator reading "ignored" as harmless when it meant
+      // "this buyer can now never be scheduled".
+      warnings.push(
+        rank === undefined
+          ? `${buyerName}: ${cell.note} — kept as "also willing".`
+          : `${buyerName}: ${cell.note}.`,
+      );
+    }
+
+    if (rank !== undefined) {
+      const clash = seenRanks.get(rank);
+      if (clash) {
+        warnings.push(
+          `Duplicate rank ${rank}: "${clash}" and "${buyerName}". Both kept; order between them is arbitrary.`,
+        );
       } else {
-        const clash = seenRanks.get(n);
-        if (clash) {
-          warnings.push(
-            `Duplicate rank ${n}: "${clash}" and "${buyerName}". Both kept; order between them is arbitrary.`,
-          );
-        } else {
-          seenRanks.set(n, buyerName);
-        }
-        rank = n;
+        seenRanks.set(rank, buyerName);
       }
     }
 
@@ -118,13 +183,18 @@ export function parseRankedPreferenceWorkbook(
       );
     }
 
-    // Unmarked rows are a hard exclude: omitted entirely.
-    if (rank === undefined && !willingMarked) continue;
+    // Only a row with nothing in either column is a hard exclude. Content that
+    // yielded no usable rank still means "will meet".
+    if (rank === undefined && !cell.hadContent && !willingMarked) continue;
 
     if (!buyer) {
       warnings.push(`"${buyerName}" could not be matched to a buyer — this selection is ignored.`);
       continue;
     }
+
+    // Recovered = this selection exists, or holds the rank it does, only
+    // because the cell was interpreted rather than read literally.
+    if (cell.note) recoveredCount += 1;
 
     preferences.push({
       buyerId: buyer.id,
@@ -150,6 +220,7 @@ export function parseRankedPreferenceWorkbook(
     availabilityRestrictions: [],
     selectionCount,
     belowMinimum,
+    recoveredCount,
     warnings,
   };
 }

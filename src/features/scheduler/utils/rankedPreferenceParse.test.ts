@@ -76,10 +76,13 @@ describe('parseRankedPreferenceWorkbook', () => {
     expect(parsed!.warnings.join(' ')).toContain('Duplicate rank 2');
   });
 
-  it('warns on a rank outside 1..5 and drops it', () => {
+  it('keeps a rank beyond the top 5 as also willing', () => {
     const parsed = parseRankedPreferenceWorkbook(filled({ b1: { rank: 7 } }), buyers, 8);
-    expect(parsed!.warnings.join(' ')).toContain('outside 1-5');
-    expect(parsed!.preferences).toHaveLength(0);
+    expect(parsed!.preferences).toEqual([
+      { buyerId: 'b1', buyerName: 'Buyer b1', rank: undefined, willing: true },
+    ]);
+    expect(parsed!.warnings.join(' ')).toContain('also willing');
+    expect(parsed!.recoveredCount).toBe(1);
   });
 
   it('warns when a cell holds non-numeric text instead of a rank', () => {
@@ -93,7 +96,9 @@ describe('parseRankedPreferenceWorkbook', () => {
     XLSX.utils.book_append_sheet(rebuilt, XLSX.utils.aoa_to_sheet(rows), 'Preferences');
 
     const parsed = parseRankedPreferenceWorkbook(rebuilt, buyers, 8);
-    expect(parsed!.warnings.join(' ')).toContain('not a number');
+    expect(parsed!.preferences).toHaveLength(1);
+    expect(parsed!.preferences[0]).toMatchObject({ buyerId: 'b1', willing: true });
+    expect(parsed!.recoveredCount).toBe(1);
   });
 
   it('treats a row marked both rank and willing as ranked, and warns', () => {
@@ -160,5 +165,112 @@ describe('rankedPreferencesToSupplierUpdate', () => {
     ]);
     expect(update.preference).toBe('include');
     expect(update.preferenceList).toEqual(['b1', 'b4']);
+  });
+});
+
+/**
+ * Write raw strings into the rank / willing cells, so tests can exercise what a
+ * human actually types rather than only well-formed values.
+ */
+function rawCells(
+  marks: Record<string, { rank?: string; willing?: string }>,
+  buyerList = buyers,
+): XLSX.WorkBook {
+  const wb = generateRankedPreferenceWorkbook(supplier, buyerList, null, guidance);
+  const rows = XLSX.utils.sheet_to_json<string[]>(wb.Sheets['Preferences'], {
+    header: 1,
+  }) as string[][];
+  const headerIdx = rows.findIndex(r => r && r[0] === 'Buyer Name');
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const buyerId = rows[i]?.[4];
+    const mark = buyerId ? marks[buyerId] : undefined;
+    if (!mark) continue;
+    if (mark.rank !== undefined) rows[i][2] = mark.rank;
+    if (mark.willing !== undefined) rows[i][3] = mark.willing;
+  }
+  const rebuilt = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(rebuilt, XLSX.utils.aoa_to_sheet(rows), 'Preferences');
+  return rebuilt;
+}
+
+const parseRaw = (
+  marks: Record<string, { rank?: string; willing?: string }>,
+  buyerList = buyers,
+) => parseRankedPreferenceWorkbook(rawCells(marks, buyerList), buyerList, 8)!;
+
+const entry = (p: ReturnType<typeof parseRaw>, buyerId: string) =>
+  p.preferences.find(x => x.buyerId === buyerId);
+
+describe('parseRankedPreferenceWorkbook - error recovery', () => {
+  it('keeps all 15 buyers when a supplier ranks 1-8 and marks X for the rest', () => {
+    const fifteen = Array.from({ length: 15 }, (_, i) => makeBuyer(`b${i + 1}`));
+    const marks: Record<string, { rank?: string; willing?: string }> = {};
+    for (let i = 0; i < 15; i++) {
+      if (i < 8) marks[`b${i + 1}`] = { rank: String(i + 1) };
+      else marks[`b${i + 1}`] = { willing: 'X' };
+    }
+    const parsed = parseRaw(marks, fifteen);
+    expect(parsed.preferences).toHaveLength(15);
+    expect(
+      parsed.preferences.filter(p => p.rank !== undefined).map(p => p.rank),
+    ).toEqual([1, 2, 3, 4, 5]);
+    expect(parsed.preferences.filter(p => p.willing)).toHaveLength(10);
+    expect(parsed.recoveredCount).toBe(3);
+  });
+
+  it('reads an ordinal as its number', () => {
+    expect(entry(parseRaw({ b1: { rank: '1st' } }), 'b1')).toMatchObject({ rank: 1 });
+  });
+
+  it('reads a hash-prefixed number as its number', () => {
+    expect(entry(parseRaw({ b1: { rank: '#3' } }), 'b1')).toMatchObject({ rank: 3 });
+  });
+
+  it('takes the first integer when a cell holds several', () => {
+    expect(entry(parseRaw({ b1: { rank: '1 or 2' } }), 'b1')).toMatchObject({ rank: 1 });
+  });
+
+  it('keeps a non-numeric rank cell as also willing', () => {
+    expect(entry(parseRaw({ b1: { rank: 'top' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('keeps a decimal rank as also willing', () => {
+    expect(entry(parseRaw({ b1: { rank: '1.5' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('keeps a huge rank as also willing without throwing', () => {
+    expect(entry(parseRaw({ b1: { rank: '999' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('keeps a negative rank as also willing', () => {
+    expect(entry(parseRaw({ b1: { rank: '-3' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('treats 0 in the rank column as out of range, so also willing', () => {
+    expect(entry(parseRaw({ b1: { rank: '0' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('treats an explicit no in the rank column as not scheduled', () => {
+    const parsed = parseRaw({ b1: { rank: 'no' }, b2: { rank: '-' } });
+    expect(entry(parsed, 'b1')).toBeUndefined();
+    expect(entry(parsed, 'b2')).toBeUndefined();
+    expect(parsed.preferences).toHaveLength(0);
+  });
+
+  it('treats 0 in the willing column as not a mark', () => {
+    expect(entry(parseRaw({ b1: { willing: '0' } }), 'b1')).toBeUndefined();
+  });
+
+  it('counts any non-empty willing cell as a mark', () => {
+    expect(entry(parseRaw({ b1: { willing: '3' } }), 'b1')).toMatchObject({ willing: true });
+    expect(entry(parseRaw({ b1: { willing: 'yes please' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('reports recoveredCount 0 for a clean form', () => {
+    const parsed = parseRaw({
+      b1: { rank: '1' }, b2: { rank: '2' }, b3: { willing: 'X' },
+    });
+    expect(parsed.preferences).toHaveLength(3);
+    expect(parsed.recoveredCount).toBe(0);
   });
 });

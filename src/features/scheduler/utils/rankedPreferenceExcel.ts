@@ -42,6 +42,10 @@ export function generateRankedPreferenceWorkbook(
         `${guidance.expectedMin}-${guidance.expectedMax} of ${buyers.length}.`,
     ],
     [rankInstruction],
+    [
+      `If you number past ${guidance.rankDepth}, that is fine — the extra ones are read as ` +
+        `"also willing" and still get scheduled.`,
+    ],
     [],
     ['Buyer Name', 'Organization', RANKED_HEADER_RANK, 'ALSO WILLING (X)', '__BUYER_ID__'],
   ];
