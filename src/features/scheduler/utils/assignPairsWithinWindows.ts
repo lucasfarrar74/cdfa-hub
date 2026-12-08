@@ -150,12 +150,137 @@ export function assignPairsWithinWindows({
     });
   }
 
+  // --- Per-supplier value repass ---
+  //
+  // The greedy loop above maximises how MANY pairs get placed, which is the
+  // thing that matters most, but its primary ordering key is feasibility. That
+  // lets a low-value pair whose buyer is nearly booked out jump the queue, take
+  // the slot a ranked pair needed, and push the ranked pair out. On the real
+  // roster that cost a supplier its rank-5 choice to keep an "also willing"
+  // filler — same number of meetings, strictly worse schedule.
+  //
+  // So: one supplier at a time, lift that supplier's own meetings and re-solve
+  // its assignment from scratch, holding every other supplier's meetings fixed.
+  // The matchable sets of buyers for a single supplier form a transversal
+  // matroid, so taking its pairs in descending value and extending the matching
+  // by an augmenting path each time yields the maximum-weight, maximum-
+  // cardinality assignment. That is optimal for the supplier, not a heuristic.
+  //
+  // Three reasons this is safe to run after the fact:
+  //  - It cannot lose a meeting. Maximum cardinality is by definition at least
+  //    what greedy found, and since every value is >= 0, the max-weight basis
+  //    containing the old assignment is worth at least as much.
+  //  - It cannot break another supplier. A pair is only offered slots where its
+  //    buyer is free given EVERY other supplier, so no move can collide with a
+  //    meeting that already exists, and no later supplier's assignment is
+  //    invalidated by an earlier supplier's repass.
+  //  - It cannot break the window invariant: candidate slots come from
+  //    `windowOf`, the same source the greedy loop uses.
+  const assignment = new Map<string, Map<string, string>>(); // supplier -> buyer -> slot
+  for (const m of meetings) {
+    if (!assignment.has(m.supplierId)) assignment.set(m.supplierId, new Map());
+    assignment.get(m.supplierId)!.set(m.buyerId, m.timeSlotId);
+  }
+
+  const pairsBySupplier = new Map<string, SelectedPair[]>();
+  for (const p of selected) {
+    if (!pairsBySupplier.has(p.supplierId)) pairsBySupplier.set(p.supplierId, []);
+    pairsBySupplier.get(p.supplierId)!.push(p);
+  }
+
+  // Deterministic order: the `suppliers` array first, then any supplier that
+  // appears only in `selected`. Never a Map/Set iteration over ids.
+  const supplierOrder: string[] = [];
+  const orderSeen = new Set<string>();
+  for (const s of suppliers) {
+    if (pairsBySupplier.has(s.id) && !orderSeen.has(s.id)) {
+      supplierOrder.push(s.id);
+      orderSeen.add(s.id);
+    }
+  }
+  for (const p of selected) {
+    if (!orderSeen.has(p.supplierId)) {
+      supplierOrder.push(p.supplierId);
+      orderSeen.add(p.supplierId);
+    }
+  }
+
+  for (const supplierId of supplierOrder) {
+    const myPairs = [...(pairsBySupplier.get(supplierId) ?? [])].sort(
+      (x, y) => y.value - x.value || x.buyerId.localeCompare(y.buyerId),
+    );
+    if (myPairs.length === 0) continue;
+
+    // Slots each buyer is already committed to by some OTHER supplier.
+    const takenByOthers = new Map<string, Set<string>>();
+    for (const otherId of supplierOrder) {
+      if (otherId === supplierId) continue;
+      for (const [buyerId, slotId] of assignment.get(otherId) ?? []) {
+        if (!takenByOthers.has(buyerId)) takenByOthers.set(buyerId, new Set());
+        takenByOthers.get(buyerId)!.add(slotId);
+      }
+    }
+
+    const windowSlots = windowOf.get(supplierId) ?? meetingSlots;
+    const options = new Map<string, string[]>();
+    for (const p of myPairs) {
+      const busy = takenByOthers.get(p.buyerId);
+      options.set(
+        p.buyerId,
+        windowSlots.filter(sl => !busy?.has(sl.id)).map(sl => sl.id),
+      );
+    }
+
+    const slotToBuyer = new Map<string, string>();
+    const augment = (buyerId: string, seen: Set<string>): boolean => {
+      for (const slotId of options.get(buyerId) ?? []) {
+        if (seen.has(slotId)) continue;
+        seen.add(slotId);
+        const held = slotToBuyer.get(slotId);
+        if (held === undefined || augment(held, seen)) {
+          slotToBuyer.set(slotId, buyerId);
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const p of myPairs) augment(p.buyerId, new Set());
+
+    const mine = new Map<string, string>();
+    for (const [slotId, buyerId] of slotToBuyer) mine.set(buyerId, slotId);
+    assignment.set(supplierId, mine);
+  }
+
+  // Rebuild from the repassed assignment, in `selected` order so the output
+  // stays deterministic. A duplicate pair in the input (which the selector does
+  // not produce) is reported unplaced rather than emitted twice.
+  const finalMeetings: Meeting[] = [];
+  const finalUnplaced: SelectedPair[] = [];
+  const emitted = new Set<string>();
+  for (const p of selected) {
+    const key = `${p.supplierId}|${p.buyerId}`;
+    const slotId = assignment.get(p.supplierId)?.get(p.buyerId);
+    if (slotId === undefined || emitted.has(key)) {
+      finalUnplaced.push(p);
+      continue;
+    }
+    emitted.add(key);
+    finalMeetings.push({
+      id: generateId(),
+      supplierId: p.supplierId,
+      buyerId: p.buyerId,
+      timeSlotId: slotId,
+      status: 'scheduled',
+      matchTier: p.tier,
+    });
+  }
+
   // Assert the two properties this module promises. A violation is a bug, and
   // a bug here puts two buyers at one table or a supplier at a meeting they
   // told us they cannot attend — both worth failing loudly for.
   const seenSupplier = new Set<string>();
   const seenBuyer = new Set<string>();
-  for (const m of meetings) {
+  for (const m of finalMeetings) {
     const sKey = `${m.supplierId}|${m.timeSlotId}`;
     const bKey = `${m.buyerId}|${m.timeSlotId}`;
     if (seenSupplier.has(sKey) || seenBuyer.has(bKey)) {
@@ -173,5 +298,14 @@ export function assignPairsWithinWindows({
     }
   }
 
-  return { meetings, unplaced };
+  // The repass can only add meetings, never lose one. If that ever fails to
+  // hold, the matroid argument above is wrong and the schedule is worse than
+  // the one we already had — fail rather than ship it.
+  if (finalMeetings.length < meetings.length) {
+    throw new Error(
+      `assignPairsWithinWindows: value repass lost meetings (${meetings.length} -> ${finalMeetings.length})`,
+    );
+  }
+
+  return { meetings: finalMeetings, unplaced: finalUnplaced };
 }

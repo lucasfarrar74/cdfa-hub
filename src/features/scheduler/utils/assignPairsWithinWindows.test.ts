@@ -169,4 +169,38 @@ describe('assignPairsWithinWindows - rank priority under scarcity', () => {
     expect(meetings.find(m => m.supplierId === 'tight')!.timeSlotId)
       .toBe(meetingSlots[0].id);
   });
+
+  it('does not let a constrained "also willing" pair squeeze out a ranked one', () => {
+    // The pathology this guards against, seen on the real roster: a low-value
+    // pair whose buyer is nearly booked out jumps the queue on the feasibility
+    // key, takes the one slot three ranked pairs were sharing, and a ranked
+    // pair is lost. Feasibility-first maximises the COUNT, which is right, but
+    // when the count is the same either way the ranked pair must win.
+    //
+    // Shape: supplier `a` can use all three slots and has four pairs, so one
+    // must drop. Buyer `y` is held in t2 and t3 by two single-slot suppliers,
+    // leaving (a,y) only t1 -- which makes it look like the most constrained
+    // pair even though it is the least valuable.
+    const meetingSlots = slotsFrom(10, 3);                  // 10:00, 10:15, 10:30
+    const a = sup('a', '10:00', '10:45');                   // all three
+    const holdT2 = sup('hold-t2', '10:15', '10:30');        // only t2
+    const holdT3 = sup('hold-t3', '10:30', '10:45');        // only t3
+    const selected: SelectedPair[] = [
+      { supplierId: 'a', buyerId: 'x', value: 5, tier: 'ranked' },   // rank 1
+      { supplierId: 'a', buyerId: 'w', value: 4, tier: 'ranked' },   // rank 2
+      { supplierId: 'a', buyerId: 'z', value: 1, tier: 'ranked' },   // rank 5
+      { supplierId: 'a', buyerId: 'y', value: 0.5, tier: 'willing' },
+      { supplierId: 'hold-t2', buyerId: 'y', value: 5, tier: 'ranked' },
+      { supplierId: 'hold-t3', buyerId: 'y', value: 5, tier: 'ranked' },
+    ];
+    const { meetings } = assignPairsWithinWindows({
+      selected, meetingSlots, suppliers: [a, holdT2, holdT3],
+    });
+
+    const aGot = meetings.filter(m => m.supplierId === 'a').map(m => m.buyerId).sort();
+    // Three meetings either way -- the count is not what is at stake.
+    expect(aGot).toHaveLength(3);
+    // ...but they must be the three ranked ones, not two ranked and the filler.
+    expect(aGot).toEqual(['w', 'x', 'z']);
+  });
 });
