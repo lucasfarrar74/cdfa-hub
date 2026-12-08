@@ -13,7 +13,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { jsPDF } from 'jspdf';
-import { widthClearOf, fitBrandedTitle, type Box } from './brandedPdfLayout';
+import {
+  widthClearOf,
+  fitBrandedTitle,
+  brandedTitleBlock,
+  overlapsVertically,
+  BRANDED_SUBTITLE_PT,
+  type Box,
+} from './brandedPdfLayout';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fontPath = resolve(here, '../assets/fonts/AboveTheBeyond.ttf');
@@ -98,5 +105,54 @@ describe('branded PDF title, measured with the real font', () => {
     const { fontSize, lines } = layOutTitle(REAL_EVENT_NAME, widthClearOf(CONTENT_X, LOGO));
     expect(fontSize).toBeLessThan(24);
     expect(lines.length).toBeLessThanOrEqual(2);
+  });
+});
+
+/**
+ * The same measurements through brandedTitleBlock — the single function both
+ * the supplier and the buyer branded exports call. The tests above measure
+ * the pieces; these measure what the exports actually get, including the
+ * logo geometry, which is the part the buyer export had wrong.
+ */
+describe('brandedTitleBlock with the real font', () => {
+  const block = (eventName: string) => {
+    doc.setFont(FONT_TITLE, 'normal');
+    const b = brandedTitleBlock({
+      eventName,
+      pageW: PAGE_W,
+      contentX: CONTENT_X,
+      startY: 18,
+      wrap: (text, size, maxWidth) => {
+        doc.setFontSize(size);
+        return doc.splitTextToSize(text, maxWidth) as string[];
+      },
+    });
+    return { ...b, rightEdge: CONTENT_X + widestLine(b.lines, b.fontSize) };
+  };
+
+  it('derives the same logo box the template uses', () => {
+    expect(block('Spring Expo').logoBox).toEqual(LOGO);
+  });
+
+  it('keeps the real event name out of the logo and off a third line', () => {
+    const b = block(REAL_EVENT_NAME);
+    expect(b.rightEdge).toBeLessThan(LOGO.x);
+    expect(b.lines.length).toBeLessThanOrEqual(TITLE_MAX_LINES);
+    expect(b.fontSize).toBeLessThan(24);
+  });
+
+  it.each([
+    'Spring Expo',
+    'Almond Board B2B Session December 2026',
+    'WUSATA Pacific Rim Buyer Mission and Trade Showcase 2027',
+    'A',
+    'Supercalifragilisticexpialidociousagriculturaltradeshow',
+  ])('keeps %j clear of the logo and starts the next block below it', name => {
+    const b = block(name);
+    expect(b.rightEdge).toBeLessThan(LOGO.x);
+    // The buyer page draws the month, the buyer name and the organisation
+    // after the title, all at the full content width that reaches under the
+    // logo. None of them may start inside the logo's band.
+    expect(overlapsVertically(b.nextY, BRANDED_SUBTITLE_PT, b.logoBox)).toBe(false);
   });
 });

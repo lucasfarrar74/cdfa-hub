@@ -5,6 +5,8 @@ import {
   fitBrandedTitle,
   pagesNeedingContinuedNote,
   needsDuplexPad,
+  brandedTitleBlock,
+  BRANDED_SUBTITLE_PT,
   type Box,
 } from './brandedPdfLayout';
 
@@ -154,6 +156,77 @@ describe('fitBrandedTitle', () => {
         wrap: wrapAt(90.5),
       }),
     ).toThrow(/candidateSizes/);
+  });
+});
+
+describe('brandedTitleBlock', () => {
+  // The supplier and buyer branded exports both draw this block, with the
+  // same page geometry. It lives here as one function because it was two
+  // copies, and only one of them got fixed.
+  const block = (eventName: string, startY = 18) =>
+    brandedTitleBlock({
+      eventName,
+      pageW: PAGE_W,
+      contentX: CONTENT_X,
+      startY,
+      wrap: (text, size, maxWidth) => wrapAt(maxWidth)(text, size),
+    });
+
+  it('puts the logo box in the template top-right corner', () => {
+    expect(block('Spring Expo').logoBox).toEqual(LOGO);
+  });
+
+  it('wraps the title clear of the logo, not to the full content width', () => {
+    // This is the whole defect: the buyer export wrapped at CONTENT_W, which
+    // runs the event name straight through the logo.
+    const b = block('Spring Expo');
+    expect(b.titleW).toBeCloseTo(90.5, 5);
+    expect(b.titleW).toBeLessThan(CONTENT_W);
+  });
+
+  it('shrinks the real event name rather than running to a third line', () => {
+    const b = block('Almond Board B2B Session December 2026');
+    expect(b.fontSize).toBeLessThan(24);
+    expect(b.lines.length).toBeLessThanOrEqual(2);
+  });
+
+  it('pushes the next block below the logo when a short title ends in its band', () => {
+    // "Spring Expo" is one line at 24pt, so the block ends at y=34.08 — just
+    // below the logo's bottom edge at 33.36, but a 13pt line there still has
+    // its ascenders inside the logo.
+    const b = block('Spring Expo');
+    expect(b.pushedBelowLogo).toBe(true);
+    expect(b.nextY).toBeCloseTo(LOGO.y + LOGO.h + 5, 5);
+  });
+
+  it('leaves the next block where it falls once the title clears the logo', () => {
+    const b = block('Almond Board B2B Session December 2026');
+    expect(b.pushedBelowLogo).toBe(false);
+    expect(b.nextY).toBeCloseTo(18 + b.lines.length * (b.fontSize * 0.42) + 6, 5);
+  });
+
+  it('never starts the next block inside the logo band, whatever the name', () => {
+    // The invariant both exports depend on. A name that happens to end just
+    // under the logo is the case the buyer export got wrong.
+    const names = [
+      'Spring Expo',
+      'Almond Board B2B Session December 2026',
+      'WUSATA',
+      'Walnut and Almond Buyers Mission',
+      'An Extraordinarily Long Agricultural Trade Event Name That Will Not Fit',
+      'Supercalifragilisticexpialidociousagriculturaltradeshowname',
+    ];
+    for (const name of names) {
+      const b = block(name);
+      expect(
+        overlapsVertically(b.nextY, BRANDED_SUBTITLE_PT, b.logoBox),
+        `"${name}" starts the next block at y=${b.nextY}, inside the logo`,
+      ).toBe(false);
+    }
+  });
+
+  it('honours a different start height', () => {
+    expect(block('Spring Expo', 40).nextY).toBeCloseTo(40 + 24 * 0.42 + 6, 5);
   });
 });
 

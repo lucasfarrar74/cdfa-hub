@@ -72,6 +72,109 @@ export function needsDuplexPad(contentPageCount: number): boolean {
   return contentPageCount > 0 && contentPageCount % 2 !== 0;
 }
 
+/**
+ * Fixed properties of the WUSATA template's title band. These are not
+ * parameters because the supplier and buyer exports must not be able to
+ * disagree about them — the bug this module exists to stop was one export
+ * laying the title block out differently from the other.
+ */
+const LOGO_W_MM = 38;
+/** The logo artwork is 211 x 152, and is placed 8mm in and 6mm down. */
+const LOGO_ASPECT = 152 / 211;
+const LOGO_MARGIN_RIGHT_MM = 8;
+const LOGO_MARGIN_TOP_MM = 6;
+/** Stepped down in this order until the title fits the line budget. */
+const TITLE_SIZES = [24, 21, 18, 16];
+const TITLE_MAX_LINES = 2;
+/** 0.42mm per point reproduces the template's 10mm line spacing at 24pt. */
+const TITLE_LINE_HEIGHT_PER_PT = 0.42;
+/** Gap below the title before the next block. */
+const TITLE_GAP_MM = 6;
+/** Clearance kept below the logo when the next block has to be pushed down. */
+const LOGO_CLEARANCE_MM = 5;
+
+/** Point size of the first block drawn after the title, in both exports. */
+export const BRANDED_SUBTITLE_PT = 13;
+
+/** Where the logo sits on a branded page of this width. */
+export function brandedLogoBox(pageW: number): Box {
+  return {
+    x: pageW - LOGO_W_MM - LOGO_MARGIN_RIGHT_MM,
+    y: LOGO_MARGIN_TOP_MM,
+    w: LOGO_W_MM,
+    h: LOGO_W_MM * LOGO_ASPECT,
+  };
+}
+
+export interface TitleBlockInput {
+  eventName: string;
+  pageW: number;
+  /** Left edge of the text column, right of the photo strip. */
+  contentX: number;
+  /** Baseline of the title's first line. */
+  startY: number;
+  /**
+   * Wrap `text` at `fontSize` into `maxWidth`. Inject jsPDF's
+   * splitTextToSize; the width is supplied rather than closed over so the
+   * caller cannot pass a width that reaches under the logo.
+   */
+  wrap: (text: string, fontSize: number, maxWidth: number) => string[];
+}
+
+export interface TitleBlock {
+  logoBox: Box;
+  /** Width the title was wrapped at — short of the logo, not the full column. */
+  titleW: number;
+  lines: string[];
+  fontSize: number;
+  /** Baseline for the first block after the title. */
+  nextY: number;
+  /** True when `nextY` had to be moved down to clear the logo. */
+  pushedBelowLogo: boolean;
+}
+
+/**
+ * Lay out the logo and event title at the top of a branded schedule page.
+ *
+ * Both branded exports — supplier and buyer — call this. They used to carry a
+ * copy each, and when the title was fixed to wrap clear of the logo only the
+ * supplier copy was changed, so buyer schedules kept printing the event name
+ * through the logo. One function means one behaviour.
+ *
+ * Everything drawn after the title wraps to the full content width, which
+ * reaches under the logo, so `nextY` is guaranteed to be clear of the logo's
+ * band — including the awkward case of a short title that ends just below the
+ * logo's bottom edge but whose successor's ascenders would still reach into it.
+ */
+export function brandedTitleBlock({
+  eventName,
+  pageW,
+  contentX,
+  startY,
+  wrap,
+}: TitleBlockInput): TitleBlock {
+  const logoBox = brandedLogoBox(pageW);
+  const titleW = widthClearOf(contentX, logoBox);
+
+  const fit = fitBrandedTitle({
+    text: eventName,
+    candidateSizes: TITLE_SIZES,
+    maxLines: TITLE_MAX_LINES,
+    wrap: (text, size) => wrap(text, size, titleW),
+  });
+
+  let nextY =
+    startY + fit.lines.length * (fit.fontSize * TITLE_LINE_HEIGHT_PER_PT) + TITLE_GAP_MM;
+
+  let pushedBelowLogo = false;
+  if (overlapsVertically(nextY, BRANDED_SUBTITLE_PT, logoBox)) {
+    nextY = logoBox.y + logoBox.h + LOGO_CLEARANCE_MM;
+    pushedBelowLogo = true;
+  }
+
+  return { logoBox, titleW, lines: fit.lines, fontSize: fit.fontSize, nextY, pushedBelowLogo };
+}
+
 export interface TitleFit {
   fontSize: number;
   lines: string[];
