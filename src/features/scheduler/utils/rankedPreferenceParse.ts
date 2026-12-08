@@ -61,11 +61,37 @@ const NEGATIONS = new Set(['-', '–', '—', 'no', 'n', 'none', 'n/a', 'na', 'f
  */
 const WILLING_NEGATIONS = new Set([...NEGATIONS, '0']);
 
-/** Any content in the willing column is a mark unless it explicitly says no. */
-const isMarked = (val: unknown): boolean => {
-  const v = String(val ?? '').trim();
-  return v !== '' && !WILLING_NEGATIONS.has(v.toLowerCase());
-};
+/**
+ * A refusal written in words rather than a bare token: "no thanks", "nope",
+ * "not interested". Without this, widening recognition crosses from
+ * "interpret an imperfect entry" into "override an explicit refusal" — and in
+ * the willing column it would do so with no warning at all.
+ *
+ * The no-digit guard is essential: "No. 1" is a legitimate way to write rank 1,
+ * and turning a supplier's top choice into a hard exclude would be worse than
+ * the bug this module exists to fix.
+ */
+const REFUSAL_IN_WORDS = /^(no|not|never|nope|none|decline|skip|exclude)\b/i;
+const isRefusalInWords = (text: string): boolean =>
+  !/\d/.test(text) && REFUSAL_IN_WORDS.test(text);
+
+/** The marks the form actually asks for. Anything else we had to interpret. */
+const CANONICAL_MARKS = new Set(['x', '✓', '✔', 'yes', 'y', '1', 'true']);
+
+/**
+ * Read the willing column. A mark that is not one the form asked for still
+ * counts, but it carries a note so the operator can see it was interpreted —
+ * silent recovery here is how a refused buyer would reach the schedule unseen.
+ */
+function parseWillingCell(raw: unknown): { marked: boolean; note?: string } {
+  const text = String(raw ?? '').trim();
+  if (text === '') return { marked: false };
+  if (WILLING_NEGATIONS.has(text.toLowerCase()) || isRefusalInWords(text)) {
+    return { marked: false };
+  }
+  if (CANONICAL_MARKS.has(text.toLowerCase())) return { marked: true };
+  return { marked: true, note: `read "${text}" in the "also willing" column as a mark` };
+}
 
 interface RankCell {
   /** A usable rank in 1..MAX_RANK, if one could be read. */
@@ -82,11 +108,15 @@ interface RankCell {
 /** Read whatever a human put in the rank column. */
 function parseRankCell(raw: unknown): RankCell {
   const text = String(raw ?? '').trim();
-  if (text === '' || NEGATIONS.has(text.toLowerCase())) return { hadContent: false };
+  if (text === '' || NEGATIONS.has(text.toLowerCase()) || isRefusalInWords(text)) {
+    return { hadContent: false };
+  }
 
-  // A decimal is genuinely ambiguous ("1.5" could mean 1, 2, or between them).
-  // Reading it as 1 would invent a top preference, so it stays willing.
-  if (/\d\.\d/.test(text)) {
+  // A genuine decimal is ambiguous ("1.5" could mean 1, 2, or between them), and
+  // reading it as 1 would invent a top preference. But "1.0" is unambiguously 1,
+  // and demoting that to willing would drop a top choice to a tenth of its value.
+  const asNumber = Number(text);
+  if (Number.isFinite(asNumber) && !Number.isInteger(asNumber)) {
     return { hadContent: true, note: `rank "${text}" is not a whole number` };
   }
 
@@ -95,7 +125,15 @@ function parseRankCell(raw: unknown): RankCell {
 
   const n = Number(match[0]);
   if (n < 1 || n > MAX_RANK) {
-    return { hadContent: true, note: `ranked ${n}, beyond the top ${MAX_RANK}` };
+    // "ranked -3, beyond the top 5" reads as a broken importer and costs the
+    // operator their trust in the rest of the list.
+    return {
+      hadContent: true,
+      note:
+        n > MAX_RANK
+          ? `ranked ${n}, beyond the top ${MAX_RANK}`
+          : `rank ${n} is not in 1-${MAX_RANK}`,
+    };
   }
   // In range. Note it only if the cell held more than the bare number.
   return text === String(n)
@@ -152,8 +190,13 @@ export function parseRankedPreferenceWorkbook(
     }
 
     const cell = parseRankCell(row[2]);
-    const willingMarked = isMarked(row[3]);
+    const willingCell = parseWillingCell(row[3]);
+    const willingMarked = willingCell.marked;
     const rank = cell.rank;
+
+    if (willingCell.note) {
+      warnings.push(`${buyerName}: ${willingCell.note}.`);
+    }
 
     if (cell.note) {
       // Say what happened, never "ignored": the whole failure this guards
@@ -194,7 +237,7 @@ export function parseRankedPreferenceWorkbook(
 
     // Recovered = this selection exists, or holds the rank it does, only
     // because the cell was interpreted rather than read literally.
-    if (cell.note) recoveredCount += 1;
+    if (cell.note || willingCell.note) recoveredCount += 1;
 
     preferences.push({
       buyerId: buyer.id,

@@ -85,7 +85,7 @@ describe('parseRankedPreferenceWorkbook', () => {
     expect(parsed!.recoveredCount).toBe(1);
   });
 
-  it('warns when a cell holds non-numeric text instead of a rank', () => {
+  it('keeps a non-numeric rank cell as also willing and says so', () => {
     const wb = filled({});
     const rows = XLSX.utils.sheet_to_json<string[]>(wb.Sheets['Preferences'], {
       header: 1,
@@ -98,6 +98,7 @@ describe('parseRankedPreferenceWorkbook', () => {
     const parsed = parseRankedPreferenceWorkbook(rebuilt, buyers, 8);
     expect(parsed!.preferences).toHaveLength(1);
     expect(parsed!.preferences[0]).toMatchObject({ buyerId: 'b1', willing: true });
+    expect(parsed!.warnings.join(' ')).toContain('also willing');
     expect(parsed!.recoveredCount).toBe(1);
   });
 
@@ -272,5 +273,61 @@ describe('parseRankedPreferenceWorkbook - error recovery', () => {
     });
     expect(parsed.preferences).toHaveLength(3);
     expect(parsed.recoveredCount).toBe(0);
+  });
+});
+
+describe('parseRankedPreferenceWorkbook - refusals and silent marks', () => {
+  it('honours a refusal written in words in the willing column', () => {
+    // Pre-fix this counted as a mark with NO warning, so a supplier was
+    // scheduled with a buyer they had refused and nothing flagged it.
+    for (const text of ['no thanks', 'nope', 'NOT this one', 'none at all', 'decline']) {
+      const parsed = parseRaw({ b1: { willing: text } });
+      expect(entry(parsed, 'b1'), `willing="${text}"`).toBeUndefined();
+    }
+  });
+
+  it('honours a refusal written in words in the rank column', () => {
+    for (const text of ['no thanks', 'nope', 'not interested']) {
+      const parsed = parseRaw({ b1: { rank: text } });
+      expect(entry(parsed, 'b1'), `rank="${text}"`).toBeUndefined();
+    }
+  });
+
+  it('still reads "No. 1" as rank 1 rather than a refusal', () => {
+    // The refusal rule must not swallow a legitimate way of writing a rank;
+    // turning a top choice into a hard exclude is worse than the original bug.
+    expect(entry(parseRaw({ b1: { rank: 'No. 1' } }), 'b1')).toMatchObject({ rank: 1 });
+  });
+
+  it('warns and counts when a willing cell needed interpreting', () => {
+    const parsed = parseRaw({ b1: { willing: 'ok if there is time' } });
+    expect(entry(parsed, 'b1')).toMatchObject({ willing: true });
+    expect(parsed.warnings.join(' ')).toContain('also willing');
+    expect(parsed.recoveredCount).toBe(1);
+  });
+
+  it('does not warn for the marks the form asks for', () => {
+    for (const text of ['X', 'x', 'Yes', 'y', '1', 'TRUE', '✓']) {
+      const parsed = parseRaw({ b1: { willing: text } });
+      expect(entry(parsed, 'b1'), `willing="${text}"`).toMatchObject({ willing: true });
+      expect(parsed.recoveredCount, `willing="${text}"`).toBe(0);
+    }
+  });
+
+  it('reads a trailing-zero decimal as its whole number', () => {
+    // "1.0" is unambiguously rank 1. Demoting it to willing would drop a top
+    // choice to 0.5 value, which in an oversubscribed event may not schedule.
+    expect(entry(parseRaw({ b1: { rank: '1.0' } }), 'b1')).toMatchObject({ rank: 1 });
+    // A genuine decimal still stays willing — no invented top preference.
+    expect(entry(parseRaw({ b1: { rank: '1.5' } }), 'b1')).toMatchObject({ willing: true });
+  });
+
+  it('does not claim 0 or a negative rank is "beyond the top 5"', () => {
+    // Nonsense wording makes an operator distrust the whole import.
+    for (const text of ['0', '-3']) {
+      const w = parseRaw({ b1: { rank: text } }).warnings.join(' ');
+      expect(w, `rank="${text}"`).not.toContain('beyond the top');
+      expect(w, `rank="${text}"`).toContain('not in 1-5');
+    }
   });
 });
