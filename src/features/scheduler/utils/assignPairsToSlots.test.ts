@@ -166,3 +166,39 @@ describe('assignPairsToSlots', () => {
     }
   });
 });
+
+describe('assignPairsToSlots - match tier provenance', () => {
+  const tiered = (
+    supplierId: string,
+    buyerId: string,
+    tier: 'ranked' | 'willing' | 'fill',
+  ): SelectedPair => ({ supplierId, buyerId, value: tier === 'fill' ? 0 : 5, tier });
+
+  const slotsFor = (n: number) =>
+    Array.from({ length: n }, (_, i) => makeSlot(`t${i + 1}`, '2026-12-10', 10, i * 15, 15));
+
+  it('stamps every produced meeting with a matchTier', () => {
+    const { meetings } = assignPairsToSlots({
+      selected: [tiered('s1', 'b1', 'ranked'), tiered('s1', 'b2', 'willing')],
+      meetingSlots: slotsFor(12),
+    });
+    expect(meetings).toHaveLength(2);
+    expect(meetings.every(m => m.matchTier !== undefined)).toBe(true);
+  });
+
+  it('carries the tier through unchanged, including fill', () => {
+    const { meetings } = assignPairsToSlots({
+      selected: [
+        tiered('s1', 'b1', 'ranked'),
+        tiered('s1', 'b2', 'willing'),
+        tiered('s2', 'b1', 'fill'),
+      ],
+      meetingSlots: slotsFor(12),
+    });
+    const tierOf = (sid: string, bid: string) =>
+      meetings.find(m => m.supplierId === sid && m.buyerId === bid)?.matchTier;
+    expect(tierOf('s1', 'b1')).toBe('ranked');
+    expect(tierOf('s1', 'b2')).toBe('willing');
+    expect(tierOf('s2', 'b1')).toBe('fill');
+  });
+});

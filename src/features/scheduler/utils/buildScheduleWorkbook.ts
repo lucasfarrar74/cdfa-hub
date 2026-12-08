@@ -1,6 +1,21 @@
-import type { EventConfig, Supplier, Buyer, Meeting, TimeSlot } from '../types';
+import type { EventConfig, Supplier, Buyer, Meeting, TimeSlot, MatchTier } from '../types';
 import { formatTime, formatDateRange, formatDateReadable, getUniqueDatesFromSlots } from './timeUtils';
 import { createBuyerColorMap } from './colors';
+
+/**
+ * Human labels for meeting provenance in the admin exports.
+ *
+ * Deliberately only in the Excel/Sheets "All Meetings" sheet. The Word
+ * builders produce PARTICIPANT-facing handouts, and a supplier should not
+ * receive an agenda annotated "filler because you didn't return your form",
+ * nor a buyer be told which of their meetings the other side never asked for.
+ * Provenance is an admin concern. Do not "finish the job" by adding it there.
+ */
+const MATCH_TIER_LABEL: Record<MatchTier, string> = {
+  ranked: 'Ranked request',
+  willing: 'Also willing',
+  fill: 'Gap fill',
+};
 
 // Safe time formatter that tolerates both Date objects and ISO strings
 // (meetings loaded from JSON/Firestore have strings).
@@ -261,6 +276,7 @@ export function buildScheduleWorkbook(input: BuildScheduleWorkbookInput): Workbo
     'Buyer',
     'Organization',
     'Status',
+    'Match Type',
   ];
   const allHeaderRows: string[][] = [
     [title],
@@ -284,6 +300,9 @@ export function buildScheduleWorkbook(input: BuildScheduleWorkbookInput): Workbo
       buyer?.name || '',
       buyer?.organization || '',
       m.status,
+      // Guarded lookup: a project restored from JSON or Firestore could carry an
+      // unvalidated string here, and an undefined would become a junk cell.
+      (m.matchTier && MATCH_TIER_LABEL[m.matchTier]) || '',
     );
     return row;
   });
@@ -302,6 +321,7 @@ export function buildScheduleWorkbook(input: BuildScheduleWorkbookInput): Workbo
       MEETING_COL_WCH,
       MEETING_COL_WCH,
       14,
+      16,
     ],
     merges: [
       { startRow: 0, endRow: 0, startCol: 0, endCol: allHeaderFields.length - 1 },

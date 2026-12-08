@@ -8,8 +8,11 @@ export default function CapacityReportPanel() {
 
   if (!eventConfig) return null;
 
+  // Flagged non-returners have no ranked data but DO produce meetings, so the
+  // panel must render for them as well.
   const withRanks = suppliers.filter(hasRankedPreferences);
-  if (withRanks.length === 0) {
+  const anyFlagged = suppliers.some(s => s.allowGapFill === true);
+  if (withRanks.length === 0 && !anyFlagged) {
     return (
       <div className="bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-sm text-gray-600 dark:text-gray-400">
         Import ranked preference forms to see the capacity report and the cost of a break.
@@ -34,9 +37,19 @@ export default function CapacityReportPanel() {
         <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
           Capacity &amp; break feasibility
         </h3>
+        {/* Counts come from the scenario, not a separate recomputation, so this
+            line can never disagree with the table beneath it. */}
         <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-          {withRanks.length} of {suppliers.length} suppliers have returned ranked forms.
-          Fairness floor: {floor} meetings.
+          {current.responderCount} of {suppliers.length} returned ranked forms
+          {' · '}
+          {current.gapFillCount} flagged for gap-fill
+          {current.unscheduledSupplierCount > 0 && (
+            <span className="text-red-600 dark:text-red-400 font-medium">
+              {' · '}
+              {current.unscheduledSupplierCount} will get no meetings
+            </span>
+          )}
+          . Fairness floor: {floor} meetings.
         </p>
       </div>
 
@@ -66,6 +79,8 @@ export default function CapacityReportPanel() {
               ['Per supplier (avg)', (s: typeof current) => fmt(s.meanPerSupplier)],
               ['Per supplier (max)', (s: typeof current) => String(s.maxPerSupplier)],
               ['Suppliers below floor', (s: typeof current) => String(s.suppliersBelowFloor)],
+              ['Gap-fill meetings', (s: typeof current) => String(s.fillMeetings)],
+              ['Buyer idle slots', (s: typeof current) => String(s.buyerIdleSlots)],
               [
                 'Rank 1 honoured',
                 (s: typeof current) => `${s.rank1Honored} / ${s.rank1Requested}`,

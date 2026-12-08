@@ -2,7 +2,13 @@ import { useState } from 'react';
 import { useSchedule } from '../context/ScheduleContext';
 import type { PreferenceType } from '../types';
 import PreferenceFormPanel from './PreferenceFormPanel';
-import { MAX_RANK, deriveLegacyPreferenceFields, hasRankedPreferences } from '../utils/rankedPreferences';
+import {
+  MAX_RANK,
+  deriveLegacyPreferenceFields,
+  hasRankedPreferences,
+  rankedFormGuidance,
+} from '../utils/rankedPreferences';
+import { generateTimeSlots } from '../utils/timeUtils';
 
 export default function PreferencesPanel() {
   const { suppliers, buyers, updateSupplier, eventConfig } = useSchedule();
@@ -11,6 +17,21 @@ export default function PreferencesPanel() {
   );
 
   const currentSupplier = suppliers.find(s => s.id === selectedSupplier);
+
+  // The required-minimum selection count (8 for this event), derived exactly as
+  // PreferenceFormPanel derives it so the two can never disagree. Break slots
+  // cannot hold meetings, so they are excluded from the slot count.
+  const meetingSlotCount = eventConfig
+    ? generateTimeSlots(eventConfig).filter(s => !s.isBreak).length
+    : 0;
+  const minSelections = rankedFormGuidance(
+    suppliers.length,
+    buyers.length,
+    meetingSlotCount,
+  ).minSelections;
+
+  /** Selections a supplier made on their form (ranked + willing). */
+  const selectionCount = (s: (typeof suppliers)[number]) => s.rankedPreferences?.length ?? 0;
 
   // Ranked mode once any supplier has ranked data, OR once the ranked
   // strategy is selected -- the latter so a supplier who phones their
@@ -107,12 +128,34 @@ export default function PreferencesPanel() {
             >
               <div className="font-medium">{supplier.companyName}</div>
               <div className="text-xs text-gray-500 dark:text-gray-400">
-                {rankedMode && hasRankedPreferences(supplier) ? (
+                {/* Gap-fill branch comes FIRST so a flagged supplier who also
+                    returned a form shows its true state instead of hiding
+                    behind the ranked branch. */}
+                {rankedMode && supplier.allowGapFill === true ? (
+                  <span className="text-amber-600 dark:text-amber-400">
+                    Gap-fill
+                    {hasRankedPreferences(supplier)
+                      ? ` + ${selectionCount(supplier)} selected`
+                      : ' (no form)'}
+                  </span>
+                ) : rankedMode && hasRankedPreferences(supplier) ? (
                   <>
                     {supplier.rankedPreferences!.filter(p => p.rank != null).length} ranked
                     {' · '}
                     {supplier.rankedPreferences!.filter(p => p.rank == null).length} willing
+                    {/* Persistent under-minimum marker. The import preview also
+                        reports this, but discards it on Apply -- this is the only
+                        place it stays visible after the fact. */}
+                    {selectionCount(supplier) < minSelections && (
+                      <span className="ml-1.5 text-amber-600 dark:text-amber-400 font-medium">
+                        · {selectionCount(supplier)}/{minSelections} min
+                      </span>
+                    )}
                   </>
+                ) : rankedMode ? (
+                  <span className="text-red-600 dark:text-red-400 font-medium">
+                    No form returned
+                  </span>
                 ) : (
                   <>
                     {supplier.preference === 'all' && 'Meeting everyone'}
@@ -172,6 +215,43 @@ export default function PreferencesPanel() {
                     <span>Meet everyone except selected buyers</span>
                   </label>
                 </div>
+              </div>
+            )}
+
+            {/* Admin gap-fill switch. Rendered above the rank editor because
+                for a non-returner it is the only control that applies. */}
+            {rankedMode && (
+              <div className="mb-4 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={currentSupplier.allowGapFill === true}
+                    onChange={e => {
+                      const next = e.target.checked; // boolean, never undefined
+                      if (
+                        next &&
+                        hasRankedPreferences(currentSupplier) &&
+                        !window.confirm(
+                          `${currentSupplier.companyName} returned a form. Gap-fill will also ` +
+                            `schedule buyers they left blank, overriding the hard exclude. Continue?`,
+                        )
+                      ) {
+                        return;
+                      }
+                      updateSupplier(currentSupplier.id, { allowGapFill: next });
+                    }}
+                    className="mt-0.5 rounded"
+                  />
+                  <span className="text-sm text-amber-900 dark:text-amber-200">
+                    <span className="font-medium">No form returned &mdash; fill gaps with any buyer</span>
+                    <span className="block mt-0.5 text-xs text-amber-800 dark:text-amber-300">
+                      For suppliers who never returned a ranked form. They are scheduled only
+                      from capacity left over after every requested meeting is placed, so this
+                      can never cost another supplier a meeting. Uncapped: they may end up with
+                      a fuller schedule than a supplier who named only {minSelections} buyers.
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
 

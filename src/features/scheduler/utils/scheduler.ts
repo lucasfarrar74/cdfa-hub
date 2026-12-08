@@ -33,7 +33,19 @@ export function canSupplierMeetBuyer(supplier: Supplier, buyerId: string): boole
     case 'all':
       return true;
     case 'include':
-      return supplier.preferenceList.includes(buyerId);
+      // `allowGapFill` means the admin has declared this supplier will take ANY
+      // buyer (they returned no form). Honouring it here keeps the flag meaning
+      // the same thing in every path -- manual placement, autoFillGaps,
+      // rebalance, conflict detection -- as it does in the ranked selector.
+      //
+      // This is also load-bearing, not a convenience: ranked suppliers always
+      // derive `preference: 'include'`, so without it every gap-fill meeting
+      // would read as a preference violation, and SchedulePanel's violations
+      // banner offers a one-click "Cancel N" that would wipe them all.
+      //
+      // Deliberately NOT extended to 'exclude': an exclude list is a positive
+      // refusal, and a gap-fill flag should not override it.
+      return supplier.allowGapFill === true || supplier.preferenceList.includes(buyerId);
     case 'exclude':
       return !supplier.preferenceList.includes(buyerId);
     default:

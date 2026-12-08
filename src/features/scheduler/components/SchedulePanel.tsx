@@ -240,6 +240,23 @@ function DraggableMeeting({
     tooltipText = conflicts.map(c => c.description).join('\n');
   }
 
+  // Appended AFTER the conflict branch on purpose: that branch OVERWRITES
+  // tooltipText, so a note added before it would vanish on exactly the cells
+  // an admin is scrutinising.
+  const isGapFill = meeting.matchTier === 'fill';
+  if (isGapFill) {
+    tooltipText +=
+      '\nGap fill: this supplier returned no form, so leftover capacity was used.';
+  }
+
+  // Gap-fill marker. A dashed left edge rather than a corner badge: the
+  // top-right corner holds the conflict badge and the top-left the
+  // collaborator chips, and a third badge at this cell density is unreadable.
+  // Only the LEFT border has width on this cell, and its colour identifies the
+  // buyer -- so switching it to dashed marks gap-fill without discarding the
+  // buyer colour that the whole grid is read by.
+  const gapFillClass = isGapFill ? 'border-dashed' : '';
+
   return (
     <div
       ref={setNodeRef}
@@ -251,7 +268,7 @@ function DraggableMeeting({
       <div
         {...attributes}
         {...listeners}
-        className={`p-2 rounded text-xs cursor-grab active:cursor-grabbing border-l-4 ${pulseClass} ${conflictRingClass} ${
+        className={`p-2 rounded text-xs cursor-grab active:cursor-grabbing border-l-4 ${gapFillClass} ${pulseClass} ${conflictRingClass} ${
           isDragging ? 'shadow-lg ring-2 ring-blue-400' : ''
         }`}
         style={{

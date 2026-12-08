@@ -195,3 +195,48 @@ describe('buildScheduleWorkbook', () => {
     }
   });
 });
+
+describe('buildScheduleWorkbook - Match Type column', () => {
+  const setup = () => {
+    const suppliers = [makeSupplier({ id: 's1', companyName: 'S One' })];
+    const buyers = [makeBuyer('b1'), makeBuyer('b2'), makeBuyer('b3')];
+    const timeSlots = [
+      makeSlot('t1', '2024-01-01', 9, 0),
+      makeSlot('t2', '2024-01-01', 9, 30),
+      makeSlot('t3', '2024-01-01', 10, 0),
+    ];
+    const meetings = [
+      { ...makeMeeting('m1', 's1', 'b1', 't1'), matchTier: 'ranked' as const },
+      { ...makeMeeting('m2', 's1', 'b2', 't2'), matchTier: 'fill' as const },
+      makeMeeting('m3', 's1', 'b3', 't3'), // no matchTier — other strategy
+    ];
+    const sheets = buildScheduleWorkbook({
+      eventConfig: makeEventConfig(),
+      suppliers,
+      buyers,
+      meetings,
+      timeSlots,
+    });
+    const all = sheets.find(sh => sh.name === 'All Meetings')!;
+    return all;
+  };
+
+  it('ends the All Meetings header with Match Type', () => {
+    const all = setup();
+    const header = all.rows[3];
+    expect(header[header.length - 1]).toBe('Match Type');
+  });
+
+  it('labels each row by provenance, and leaves non-ranked meetings blank', () => {
+    const all = setup();
+    const dataRows = all.rows.slice(4);
+    const last = (r: (string | number)[]) => r[r.length - 1];
+    expect(dataRows.map(last)).toEqual(['Ranked request', 'Gap fill', '']);
+  });
+
+  it('keeps columnWidths aligned with the header width', () => {
+    // Easy to forget, and a mismatch silently misaligns every later column.
+    const all = setup();
+    expect(all.columnWidths?.length).toBe(all.rows[3].length);
+  });
+});

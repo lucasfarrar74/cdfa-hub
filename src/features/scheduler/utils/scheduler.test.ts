@@ -116,3 +116,24 @@ describe('bumpMeetingToLaterSlot', () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe('canSupplierMeetBuyer - allowGapFill', () => {
+  it('lets a flagged include-list supplier meet a buyer not on their list', () => {
+    const s = makeSupplier({ preference: 'include', preferenceList: ['b1'], allowGapFill: true });
+    expect(canSupplierMeetBuyer(s, 'b1')).toBe(true);
+    expect(canSupplierMeetBuyer(s, 'b9')).toBe(true);
+  });
+
+  it('does not override an exclude list - a refusal stays a refusal', () => {
+    const s = makeSupplier({ preference: 'exclude', preferenceList: ['b1'], allowGapFill: true });
+    expect(canSupplierMeetBuyer(s, 'b1')).toBe(false);
+    expect(canSupplierMeetBuyer(s, 'b9')).toBe(true);
+  });
+
+  it('changes nothing when the flag is absent or false', () => {
+    const absent = makeSupplier({ preference: 'include', preferenceList: ['b1'] });
+    expect(canSupplierMeetBuyer(absent, 'b9')).toBe(false);
+    const off = makeSupplier({ preference: 'include', preferenceList: ['b1'], allowGapFill: false });
+    expect(canSupplierMeetBuyer(off, 'b9')).toBe(false);
+  });
+});

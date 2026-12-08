@@ -70,10 +70,52 @@ function coerceToDate(value: unknown): Date {
   return new Date(0);
 }
 
+/**
+ * Drop keys whose value is `undefined`, recursively.
+ *
+ * Firestore rejects an entire write if ANY nested field value is `undefined`,
+ * and this client is created with plain `getFirestore()` (no
+ * `ignoreUndefinedProperties`) -- see lib/firebase.ts. Several call sites write
+ * optional fields as explicit `undefined` rather than omitting the key: the
+ * Excel roster import sets `selectedDays: undefined` on every supplier without
+ * specific days (ParticipantsPanel), and the inline availability controls do
+ * the same for `availableFrom`/`availableTo`. Any one of those fails the write
+ * for the WHOLE project document, so sanitize centrally here rather than
+ * chasing individual call sites.
+ *
+ * `null`, `false`, `0` and `''` are all preserved -- only `undefined` is dropped.
+ */
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map(v => stripUndefinedDeep(v)) as unknown as T;
+  }
+  // Date is an object but must survive intact, not be walked into.
+  if (value instanceof Date) return value;
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 // Convert Project to Firestore-safe format
 function projectToFirestore(project: Project): Record<string, unknown> {
   return {
     ...project,
+    // Sanitize the collections that carry user-editable optional fields.
+    // NOTE: deliberately NOT applied to the whole object, because
+    // `updatedAt: serverTimestamp()` below is a sentinel that a deep walk
+    // would mangle. timeSlots keeps its own explicit Date conversion.
+    // `?? []` matters: these are required on Project, but a project restored
+    // from an older JSON backup may lack them, and naming the key explicitly
+    // would then write `undefined` -- the very thing this function prevents.
+    suppliers: stripUndefinedDeep(project.suppliers ?? []),
+    buyers: stripUndefinedDeep(project.buyers ?? []),
+    meetings: stripUndefinedDeep(project.meetings ?? []),
+    unscheduledPairs: stripUndefinedDeep(project.unscheduledPairs ?? []),
     // Convert Date objects in timeSlots to ISO strings
     timeSlots: project.timeSlots.map(slot => ({
       ...slot,

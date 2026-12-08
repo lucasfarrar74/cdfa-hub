@@ -35,6 +35,19 @@ export interface Supplier {
    */
   rankedPreferences?: BuyerPreference[];
 
+  /**
+   * Admin policy switch, NEVER inferred: this supplier will accept ANY buyer,
+   * so the ranked selector may top their schedule up with gap-fill meetings
+   * after every preference-driven meeting has been placed. Set explicitly in
+   * the Preferences or Participants panel for a supplier who did not return a
+   * form. A missing or failed form import must never set this.
+   *
+   * Write `true`/`false` only -- never `undefined`. Firestore rejects undefined
+   * field values and the client is created without `ignoreUndefinedProperties`
+   * (see lib/firebase.ts); `updateSupplier` is a shallow spread, so passing
+   * `undefined` installs the key rather than omitting it.
+   */
+  allowGapFill?: boolean;
 }
 
 export interface Buyer {
@@ -54,6 +67,15 @@ export interface BuyerPreference {
 }
 
 export type PreferenceType = 'all' | 'include' | 'exclude';
+
+/**
+ * Where a scheduled meeting came from in the ranked selector.
+ * 'ranked'  -- the supplier numbered this buyer 1..MAX_RANK on their form.
+ * 'willing' -- the supplier marked this buyer "also willing".
+ * 'fill'    -- gap-fill: the supplier returned no form and was flagged
+ *              `allowGapFill`, so leftover capacity was used. Not requested.
+ */
+export type MatchTier = 'ranked' | 'willing' | 'fill';
 
 export type SchedulingStrategy = 'efficient' | 'spaced' | 'equitable' | 'ranked';
 
@@ -79,6 +101,11 @@ export interface Meeting {
   bumpedFrom?: string;          // Meeting ID this was bumped from
   // Collaboration fields
   notes?: MeetingNote[];        // Comments/notes for this meeting
+  /**
+   * Provenance from the ranked selector. Absent for meetings created by any
+   * other path (the other three strategies, manual placement, incremental fill).
+   */
+  matchTier?: MatchTier;
 }
 
 export type MeetingStatus =

@@ -1,18 +1,34 @@
-import type { Supplier, Buyer } from '../types';
+import type { Supplier, Buyer, MatchTier } from '../types';
 import { MAX_RANK, WILLING_VALUE, preferenceValue } from './rankedPreferences';
 
 export interface SelectedPair {
   supplierId: string;
   buyerId: string;
   value: number;
-  tier: 'ranked' | 'willing';
+  tier: MatchTier;
 }
+
+/**
+ * Which of three populations a supplier belongs to. Consumers MUST group by
+ * this before rendering advice: the remedy for a 'responder' who is short
+ * (collect more selections) is not the remedy for 'unscheduled' (collect a
+ * form, or flag them for gap-fill).
+ */
+export type SupplierPopulation = 'responder' | 'gap-fill' | 'unscheduled';
 
 export interface SupplierDiagnostic {
   supplierId: string;
   selectedCount: number;
   eligibleCount: number;
   belowFloor: boolean;
+  /** How many of selectedCount came from Phase C. 0 unless population is 'gap-fill'. */
+  fillCount: number;
+  /**
+   * 'responder'   -- has at least one eligible preference pair, not flagged.
+   * 'gap-fill'    -- allowGapFill === true (whether or not they also returned a form).
+   * 'unscheduled' -- no eligible pair and not flagged: GETS ZERO MEETINGS.
+   */
+  population: SupplierPopulation;
 }
 
 export interface SelectionDiagnostics {
@@ -20,6 +36,10 @@ export interface SelectionDiagnostics {
   perSupplier: SupplierDiagnostic[];
   /** Per rank 1..MAX_RANK: how many such requests existed and how many were met. */
   rankHonored: Record<number, { honored: number; requested: number }>;
+  /** Count of tier === 'fill' pairs in `selected`. */
+  totalFill: number;
+  /** Population sizes, so no consumer has to divide by suppliers.length again. */
+  populationCounts: Record<SupplierPopulation, number>;
 }
 
 export interface SelectMeetingPairsInput {
@@ -40,9 +60,24 @@ interface Candidate {
   supplierId: string;
   buyerId: string;
   value: number;
-  tier: 'ranked' | 'willing';
+  tier: MatchTier;
   rank?: number;
 }
+
+/**
+ * Gap-fill pairs carry 0 as a formality. Nothing reads `value` for provenance --
+ * use `tier === 'fill'`. In particular this is deliberately NOT appended to the
+ * `tiers` array in Phase B: preferenceValue(6) is also 0, so an unvalidated
+ * rank-6 import (see the rankHonored guard) would be indistinguishable from it.
+ */
+const FILL_VALUE = 0;
+
+/** Precedence matters: 'gap-fill' wins over 'responder'. A flagged responder's
+ *  count is inflated by fill, so grouping them with responders would corrupt
+ *  the responder statistics. Callers needing to tell a flagged responder from a
+ *  flagged non-returner use `eligibleCount > 0`. */
+const populationOf = (supplier: Supplier, eligibleCount: number): SupplierPopulation =>
+  supplier.allowGapFill === true ? 'gap-fill' : eligibleCount > 0 ? 'responder' : 'unscheduled';
 
 const pairKey = (supplierId: string, buyerId: string) => `${supplierId}|${buyerId}`;
 
@@ -153,14 +188,87 @@ export function selectMeetingPairs({
     }
   }
 
+  // --- Phase C: gap-fill for admin-flagged suppliers. ---
+  // Strictly additive, and it must stay that way. Phases A and B each loop
+  // until no candidate satisfies canTake, and canTake is monotonically
+  // non-increasing (`taken` and both load maps only ever grow), so an
+  // exhausted tier can never become available again. By the time this runs NO
+  // preference candidate can legally be taken, so Phase C cannot cost a ranked
+  // or willing meeting -- it only consumes capacity no preference pair could use.
+  //
+  // `canTake`/`take` are reused deliberately: they already guarantee
+  // no-duplicate-pairs and both slotCount caps, which are exactly the two
+  // preconditions that keep assignPairsToSlots from throwing.
+  const fillSuppliers = suppliers.filter(s => s.allowGapFill === true);
+  if (fillSuppliers.length > 0) {
+    // Built from the suppliers/buyers ARRAYS, never from a Set/Map of ids, so
+    // the result stays independent of key-iteration order.
+    const fillCandidates: Candidate[] = fillSuppliers.flatMap(s =>
+      buyers.map(b => ({
+        supplierId: s.id,
+        buyerId: b.id,
+        value: FILL_VALUE,
+        tier: 'fill' as const,
+      })),
+    );
+
+    for (;;) {
+      const available = fillCandidates.filter(canTake);
+      if (available.length === 0) break;
+
+      // Most-constrained supplier first, mirroring Phase A. A flagged supplier
+      // whose remaining options are nearly exhausted (its own pairs already
+      // taken, or the buyers it could still use are full) must be served
+      // before one with many options, or its last option is eaten and the
+      // meeting is lost outright. Recomputed each pass because the option
+      // counts shrink as buyers fill. Where every flagged supplier has the
+      // same number of options -- the pure non-returner case -- this key ties
+      // and the comparator degenerates to least-loaded-first.
+      const optionCount = new Map<string, number>();
+      for (const c of available) {
+        optionCount.set(c.supplierId, (optionCount.get(c.supplierId) ?? 0) + 1);
+      }
+
+      available.sort(
+        (x, y) =>
+          (optionCount.get(x.supplierId) ?? 0) - (optionCount.get(y.supplierId) ?? 0) ||
+          (supplierLoad.get(x.supplierId) ?? 0) - (supplierLoad.get(y.supplierId) ?? 0) ||
+          (buyerLoad.get(x.buyerId) ?? 0) - (buyerLoad.get(y.buyerId) ?? 0) ||
+          x.supplierId.localeCompare(y.supplierId) ||
+          x.buyerId.localeCompare(y.buyerId),
+      );
+      take(available[0]);
+    }
+  }
+
   // --- Diagnostics ---
+  const fillBySupplier = new Map<string, number>();
+  for (const p of selected) {
+    if (p.tier === 'fill') {
+      fillBySupplier.set(p.supplierId, (fillBySupplier.get(p.supplierId) ?? 0) + 1);
+    }
+  }
+
+  // Initialised explicitly: accumulating into an empty Record leaves an absent
+  // population as `undefined`, which renders as "undefined of 18".
+  const populationCounts: Record<SupplierPopulation, number> = {
+    responder: 0,
+    'gap-fill': 0,
+    unscheduled: 0,
+  };
+
   const perSupplier: SupplierDiagnostic[] = suppliers.map(s => {
     const count = supplierLoad.get(s.id) ?? 0;
+    const eligibleCount = bySupplier.get(s.id)?.length ?? 0;
+    const population = populationOf(s, eligibleCount);
+    populationCounts[population] += 1;
     return {
       supplierId: s.id,
       selectedCount: count,
-      eligibleCount: bySupplier.get(s.id)?.length ?? 0,
+      eligibleCount,
       belowFloor: count < effectiveFloor,
+      fillCount: fillBySupplier.get(s.id) ?? 0,
+      population,
     };
   });
 
@@ -178,6 +286,12 @@ export function selectMeetingPairs({
 
   return {
     selected,
-    diagnostics: { totalSelected: selected.length, perSupplier, rankHonored },
+    diagnostics: {
+      totalSelected: selected.length,
+      perSupplier,
+      rankHonored,
+      totalFill: selected.filter(p => p.tier === 'fill').length,
+      populationCounts,
+    },
   };
 }

@@ -49,6 +49,9 @@ export default function ParticipantsPanel() {
     return days;
   }, [eventConfig?.startDate, eventConfig?.endDate]);
   const isMultiDay = eventDays.length > 1;
+  // The gap-fill flag only affects the ranked strategy, so the column is hidden
+  // for the other three rather than showing a control that does nothing.
+  const rankedStrategy = eventConfig?.schedulingStrategy === 'ranked';
 
   const [activeList, setActiveList] = useState<'suppliers' | 'buyers'>('suppliers');
   const [showForm, setShowForm] = useState(false);
@@ -803,6 +806,9 @@ export default function ParticipantsPanel() {
                         <th className="pb-2 font-medium text-gray-900 dark:text-gray-100">Days</th>
                       )}
                       <th className="pb-2 font-medium text-gray-900 dark:text-gray-100">Available</th>
+                      {rankedStrategy && (
+                        <th className="pb-2 font-medium text-gray-900 dark:text-gray-100">Form</th>
+                      )}
                       <th className="pb-2 font-medium text-gray-900 dark:text-gray-100">Duration</th>
                       <th className="pb-2"></th>
                     </tr>
@@ -890,6 +896,31 @@ export default function ParticipantsPanel() {
                             <span className="text-xs text-gray-400 dark:text-gray-500">All day</span>
                           )}
                         </td>
+                        {rankedStrategy && (
+                          <td className="py-2">
+                            <button
+                              onClick={() =>
+                                updateSupplier(supplier.id, {
+                                  // Boolean, never undefined: Firestore rejects
+                                  // undefined field values.
+                                  allowGapFill: !(supplier.allowGapFill === true),
+                                })
+                              }
+                              className={`px-2 py-0.5 text-xs rounded-full font-medium transition-colors ${
+                                supplier.allowGapFill === true
+                                  ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300'
+                                  : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'
+                              }`}
+                              title={
+                                supplier.allowGapFill === true
+                                  ? 'Flagged: no form returned, schedule from leftover capacity. Click to unflag.'
+                                  : 'Click to flag as "no form returned" and fill their gaps from leftover capacity.'
+                              }
+                            >
+                              {supplier.allowGapFill === true ? 'Gap-fill' : 'Normal'}
+                            </button>
+                          </td>
+                        )}
                         <td className="py-2 text-gray-900 dark:text-gray-100">{supplier.meetingDuration} min</td>
                         <td className="py-2">
                           <button

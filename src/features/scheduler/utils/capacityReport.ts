@@ -14,6 +14,21 @@ export interface CapacityScenario {
   rank1Requested: number;
   rank2Honored: number;
   rank2Requested: number;
+
+  // --- Gap-fill additions. Add-only: every field above is unchanged, so the
+  // existing assertions on this shape keep passing. ---
+  /** Phase C (gap-fill) meetings in this scenario. */
+  fillMeetings: number;
+  /** Suppliers with at least one eligible preference pair and no gap-fill flag. */
+  responderCount: number;
+  /** Suppliers flagged allowGapFill. */
+  gapFillCount: number;
+  /** No eligible pair and no flag: these suppliers get ZERO meetings. */
+  unscheduledSupplierCount: number;
+  /** Mean over responders + gap-fill only, excluding the structurally unschedulable. */
+  meanPerSchedulableSupplier: number;
+  /** Unused (buyer, slot) cells across the event. */
+  buyerIdleSlots: number;
 }
 
 export interface CapacityReport {
@@ -49,6 +64,10 @@ export function buildCapacityReport({
 
     const counts = diagnostics.perSupplier.map(d => d.selectedCount);
     const total = selected.length;
+    // Excludes 'unscheduled' suppliers, who can never receive a meeting and
+    // would otherwise drag the per-supplier mean down for no actionable reason.
+    const schedulable =
+      diagnostics.populationCounts.responder + diagnostics.populationCounts['gap-fill'];
 
     return {
       slotCount,
@@ -62,6 +81,13 @@ export function buildCapacityReport({
       rank1Requested: diagnostics.rankHonored[1]?.requested ?? 0,
       rank2Honored: diagnostics.rankHonored[2]?.honored ?? 0,
       rank2Requested: diagnostics.rankHonored[2]?.requested ?? 0,
+
+      fillMeetings: diagnostics.totalFill,
+      responderCount: diagnostics.populationCounts.responder,
+      gapFillCount: diagnostics.populationCounts['gap-fill'],
+      unscheduledSupplierCount: diagnostics.populationCounts.unscheduled,
+      meanPerSchedulableSupplier: schedulable > 0 ? total / schedulable : 0,
+      buyerIdleSlots: slotCount * buyers.length - total,
     };
   });
 

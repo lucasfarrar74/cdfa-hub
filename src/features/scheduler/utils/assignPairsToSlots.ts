@@ -142,6 +142,9 @@ export function assignPairsToSlots({
           buyerId: pair.buyerId,
           timeSlotId: slot.id,
           status: 'scheduled',
+          // Provenance, so the grid and the admin exports can tell a requested
+          // meeting from a gap-fill one. Always defined: SelectedPair.tier is required.
+          matchTier: pair.tier,
         });
       }
     }
