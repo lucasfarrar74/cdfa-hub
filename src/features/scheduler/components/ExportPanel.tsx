@@ -12,6 +12,7 @@ import {
 } from '../utils/exportWord';
 import { downloadSignInSheets } from '../utils/signInSheetWord';
 import { loadWusataImages, loadWusataLogo } from '../utils/wusataAssets';
+import { widthClearOf, overlapsVertically, fitBrandedTitle } from '../utils/brandedPdfLayout';
 import { buildScheduleWorkbook } from '../utils/buildScheduleWorkbook';
 import { createScheduleSheet, updateScheduleSheet } from '../utils/sheetsExport';
 import { requestSheetsAccess, isGoogleOAuthConfigured } from '../../../lib/googleAuth';
@@ -374,6 +375,22 @@ export default function ExportPanel() {
       const textColor: [number, number, number] = [70, 93, 118]; // #465D76
       const lineColor: [number, number, number] = [51, 51, 51]; // #333333
 
+      // The WUSATA logo's corner is a no-go zone for text. The event title is
+      // the only thing that shares its vertical band, so the title wraps before
+      // the logo rather than to the full content width — which is what used to
+      // run the event name straight through the logo — and everything after the
+      // title is pushed below it. See utils/brandedPdfLayout.ts.
+      const logoBox = { x: pageW - 38 - 8, y: 6, w: 38, h: 38 * (152 / 211) };
+      const logoBottom = logoBox.y + logoBox.h;
+      const titleW = widthClearOf(contentX, logoBox);
+      // Clearing the logo costs ~30% of the title width, which would turn a
+      // two-line event name into three or four. Stepping the type down keeps
+      // the block the same height; the title is the one element here whose
+      // size is decorative rather than functional.
+      const TITLE_SIZES = [24, 21, 18, 16];
+      const TITLE_MAX_LINES = 2;
+      const SUBTITLE_PT = 13; // the first block drawn after the title
+
       // Photo slots matching template proportions with even spacing
       // Template ratios: 42.3, 76.9, 35.6, 73.0, 39.8 = 267.6mm total image height
       // Page height = 297mm. With 6mm top/bottom margin and 3mm gaps: 297 - 12 - 12 = 273mm usable
@@ -451,9 +468,7 @@ export default function ExportPanel() {
 
         // WUSATA logo (rendered from SVG)
         try {
-          const logoW = 38;
-          const logoH = logoW * (152 / 211); // maintain SVG aspect ratio
-          doc.addImage(logoDataUrl, 'PNG', pageW - logoW - 8, 6, logoW, logoH);
+          doc.addImage(logoDataUrl, 'PNG', logoBox.x, logoBox.y, logoBox.w, logoBox.h);
         } catch {
           // Fallback to text if logo fails
           doc.setFontSize(11);
@@ -462,14 +477,33 @@ export default function ExportPanel() {
           doc.text('WUSATA', pageW - 12, 12, { align: 'right' });
         }
 
-        // Event name in script font
-        doc.setFontSize(24);
+        // Event name in script font, wrapped clear of the logo and stepped
+        // down a size if clearing it would run the name past two lines.
         doc.setFont(FONT_TITLE, 'normal');
         doc.setTextColor(...textColor);
         const eventName = eventConfig?.name || 'Meeting Schedule';
-        const nameLines = doc.splitTextToSize(eventName, contentW);
-        doc.text(nameLines, contentX, y);
-        y += nameLines.length * 10 + 6;
+        const title = fitBrandedTitle({
+          text: eventName,
+          candidateSizes: TITLE_SIZES,
+          maxLines: TITLE_MAX_LINES,
+          wrap: (text, size) => {
+            doc.setFontSize(size);
+            return doc.splitTextToSize(text, titleW) as string[];
+          },
+        });
+        doc.setFontSize(title.fontSize);
+        doc.text(title.lines, contentX, y);
+        // 0.42mm per point reproduces the 10mm line spacing the template used
+        // at 24pt, and keeps it proportional at the smaller sizes.
+        y += title.lines.length * (title.fontSize * 0.42) + 6;
+
+        // Everything from here down wraps to the full content width, which
+        // reaches under the logo — so none of it may start inside the logo's
+        // band. A short title at a small size can end above the logo's bottom,
+        // which is exactly when this matters.
+        if (overlapsVertically(y, SUBTITLE_PT, logoBox)) {
+          y = logoBottom + 5;
+        }
 
         // Month & Year
         if (eventConfig?.startDate) {
