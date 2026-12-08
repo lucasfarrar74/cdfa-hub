@@ -331,3 +331,31 @@ describe('parseRankedPreferenceWorkbook - refusals and silent marks', () => {
     }
   });
 });
+
+describe('rankedPreferencesToSupplierUpdate - persisted import record', () => {
+  it('carries the recovery count and warnings onto the supplier update', () => {
+    // The preview is cleared on Apply, so without this the operator has exactly
+    // one chance to read the warnings before they are gone for good.
+    const parsed = parseRaw({ b1: { rank: '7' }, b2: { rank: '1' } });
+    const update = rankedPreferencesToSupplierUpdate(parsed);
+    expect(update.importRecoveredCount).toBe(1);
+    expect(update.importWarnings.join(' ')).toContain('also willing');
+  });
+
+  it('always writes both fields, so a re-import clears a previous one', () => {
+    // A corrected form must not leave yesterday's warnings behind, and the
+    // values must never be undefined — Firestore rejects undefined fields.
+    // Eight clean selections, so the below-minimum warning does not fire either
+    // -- importWarnings holds every warning from the import, not only recoveries.
+    const clean = rankedPreferencesToSupplierUpdate(
+      parseRaw({
+        b1: { rank: '1' }, b2: { rank: '2' }, b3: { rank: '3' },
+        b4: { rank: '4' }, b5: { rank: '5' }, b6: { willing: 'X' },
+        b7: { willing: 'X' }, b8: { willing: 'X' },
+      }),
+    );
+    expect(clean.importRecoveredCount).toBe(0);
+    expect(clean.importWarnings).toEqual([]);
+    expect(Object.prototype.hasOwnProperty.call(clean, 'importWarnings')).toBe(true);
+  });
+});

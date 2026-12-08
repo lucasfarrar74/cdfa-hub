@@ -163,6 +163,21 @@ export default function PreferencesPanel() {
                         · {selectionCount(supplier)}/{minSelections} min
                       </span>
                     )}
+                    {/* Survives Apply, so a form that needed interpreting stays
+                        visible. The warnings ride along in the tooltip -- a bare
+                        count would only send the operator back to re-importing. */}
+                    {!!supplier.importRecoveredCount && (
+                      <span
+                        className="ml-1.5 text-amber-600 dark:text-amber-400 font-medium"
+                        title={
+                          supplier.importWarnings?.length
+                            ? supplier.importWarnings.join('\n')
+                            : undefined
+                        }
+                      >
+                        · {supplier.importRecoveredCount} recovered
+                      </span>
+                    )}
                   </>
                 ) : rankedMode ? (
                   <span className="text-red-600 dark:text-red-400 font-medium">

@@ -272,6 +272,8 @@ export function rankedPreferencesToSupplierUpdate(parsed: ParsedRankedPreference
   rankedPreferences: BuyerPreference[];
   preference: PreferenceType;
   preferenceList: string[];
+  importRecoveredCount: number;
+  importWarnings: string[];
 } {
   const rankedPreferences: BuyerPreference[] = parsed.preferences
     .slice()
@@ -281,5 +283,9 @@ export function rankedPreferencesToSupplierUpdate(parsed: ParsedRankedPreference
   return {
     rankedPreferences,
     ...deriveLegacyPreferenceFields(rankedPreferences),
+    // Always present, never undefined: this both records the new import and
+    // clears whatever a previous import left behind.
+    importRecoveredCount: parsed.recoveredCount,
+    importWarnings: parsed.warnings,
   };
 }

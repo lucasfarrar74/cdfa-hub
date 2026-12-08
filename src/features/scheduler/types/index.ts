@@ -48,6 +48,20 @@ export interface Supplier {
    * `undefined` installs the key rather than omitting it.
    */
   allowGapFill?: boolean;
+
+  /**
+   * How many selections in this supplier's last ranked import survived only
+   * because the parser interpreted an imperfect cell. The import preview is
+   * cleared on Apply, so without this the operator gets exactly one chance to
+   * notice that a form needed interpreting.
+   *
+   * Written on every ranked import (0 when nothing needed interpreting), so a
+   * corrected re-import clears a previous one. Never write `undefined`.
+   */
+  importRecoveredCount?: number;
+
+  /** The warnings from that same import, kept so the detail survives too. */
+  importWarnings?: string[];
 }
 
 export interface Buyer {

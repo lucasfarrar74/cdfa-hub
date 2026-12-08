@@ -234,6 +234,12 @@ export default function PreferenceFormPanel() {
         // behind desyncs canSupplierMeetBuyer from the ranked list and silently
         // disables hard exclude. Use [] not undefined so Firestore round-trips cleanly.
         ...(supplier.rankedPreferences?.length ? { rankedPreferences: [] } : {}),
+        // Same reasoning: a classic form supersedes the ranked import, so the
+        // ranked import's record must not linger. Conditional spread keeps
+        // `undefined` out of Firestore.
+        ...(supplier.importRecoveredCount || supplier.importWarnings?.length
+          ? { importRecoveredCount: 0, importWarnings: [] }
+          : {}),
       });
     }
 
@@ -247,6 +253,9 @@ export default function PreferenceFormPanel() {
         rankedPreferences: update.rankedPreferences,
         preference: update.preference,
         preferenceList: update.preferenceList,
+        // Kept on the supplier because the preview below is cleared on Apply.
+        importRecoveredCount: update.importRecoveredCount,
+        importWarnings: update.importWarnings,
       });
     }
     setParsedRanked([]);
