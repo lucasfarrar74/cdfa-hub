@@ -7,6 +7,7 @@ import type { ActiveCollaborator } from '../types';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { getBuyerAvailabilityForSlot } from '../utils/conflictDetection';
+import { describeUnscheduledPairs, unscheduledReasonText } from '../utils/unscheduledDetail';
 import StatusDashboard from './StatusDashboard';
 import ActivityFeed from './ActivityFeed';
 import BumpPreviewModal from './BumpPreviewModal';
@@ -503,6 +504,7 @@ export default function SchedulePanel() {
   }, [meetings, getMeetingConflicts]);
 
   const [showColorLegend, setShowColorLegend] = useState(true);
+  const [showUnscheduledList, setShowUnscheduledList] = useState(false);
 
   // Multi-day support: get unique dates and filter by selected day
   const eventDates = useMemo(() => getUniqueDatesFromSlots(timeSlots), [timeSlots]);
@@ -1044,6 +1046,16 @@ window.onload = function() { window.print(); };
           });
           const disabledDayCount = unscheduledPairs.length - actionableUnscheduled.length;
 
+          // Who wanted whom, and what blocked it. A bare count tells you a
+          // number; these rows tell you who to call.
+          const unscheduledDetails = describeUnscheduledPairs({
+            unscheduledPairs: actionableUnscheduled,
+            suppliers,
+            buyers,
+            meetings,
+            meetingSlots: timeSlots.filter(s => !s.isBreak),
+          });
+
           return (
             <>
               <div className="mt-3 text-sm text-gray-600 dark:text-gray-400 flex flex-wrap gap-4">
@@ -1062,12 +1074,77 @@ window.onload = function() { window.print(); };
               </div>
               {actionableUnscheduled.length > 0 && (
                 <div className="mt-2 p-3 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-800 rounded-md text-sm">
-                  <p className="text-orange-800 dark:text-orange-300 font-medium mb-1">
-                    {actionableUnscheduled.length} requested meeting(s) couldn't be scheduled
-                  </p>
-                  <p className="text-orange-700 dark:text-orange-400 text-xs">
-                    Not enough time slots available. Consider extending event hours or reducing meeting durations.
-                  </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="text-orange-800 dark:text-orange-300 font-medium">
+                      {actionableUnscheduled.length} requested meeting{actionableUnscheduled.length === 1 ? '' : 's'} couldn't be scheduled
+                    </p>
+                    <button
+                      onClick={() => setShowUnscheduledList(v => !v)}
+                      className="shrink-0 px-2 py-0.5 rounded text-xs font-medium bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300 hover:bg-orange-200 dark:hover:bg-orange-900/60"
+                      aria-expanded={showUnscheduledList}
+                    >
+                      {showUnscheduledList ? 'Hide details' : 'Show which ones'}
+                    </button>
+                  </div>
+                  {!showUnscheduledList && (
+                    <p className="text-orange-700 dark:text-orange-400 text-xs mt-1">
+                      Not enough time slots available. Consider extending event hours or reducing meeting durations.
+                    </p>
+                  )}
+                  {showUnscheduledList && (
+                    <div className="mt-2 max-h-72 overflow-y-auto rounded border border-orange-200 dark:border-orange-800 bg-white/70 dark:bg-gray-900/40">
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-orange-100 dark:bg-orange-900/50 text-orange-900 dark:text-orange-200">
+                          <tr>
+                            <th className="text-left font-semibold px-2 py-1">Supplier</th>
+                            <th className="text-left font-semibold px-2 py-1">Buyer</th>
+                            <th className="text-left font-semibold px-2 py-1">Requested as</th>
+                            <th className="text-left font-semibold px-2 py-1">Why not</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {unscheduledDetails.map((d, i) => {
+                            // Only label the first row of each supplier's block,
+                            // so a supplier missing four buyers reads as one
+                            // problem rather than four unrelated ones.
+                            const firstOfSupplier =
+                              i === 0 || unscheduledDetails[i - 1].supplierId !== d.supplierId;
+                            return (
+                              <tr
+                                key={`${d.supplierId}-${d.buyerId}`}
+                                className={`border-t border-orange-100 dark:border-orange-900/40 ${
+                                  firstOfSupplier ? '' : 'border-t-0'
+                                }`}
+                              >
+                                <td className="px-2 py-1 font-medium text-gray-800 dark:text-gray-200 align-top">
+                                  {firstOfSupplier ? d.supplierName : ''}
+                                </td>
+                                <td className="px-2 py-1 text-gray-800 dark:text-gray-200 align-top">
+                                  {d.buyerName}
+                                </td>
+                                <td className="px-2 py-1 align-top">
+                                  {d.preferenceLabel && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded font-medium ${
+                                        d.rank != null
+                                          ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300'
+                                          : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300'
+                                      }`}
+                                    >
+                                      {d.preferenceLabel}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-2 py-1 text-gray-600 dark:text-gray-400 align-top">
+                                  {unscheduledReasonText(d.reason)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </>
