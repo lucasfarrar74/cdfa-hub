@@ -12,7 +12,14 @@ import {
 } from '../utils/exportWord';
 import { downloadSignInSheets } from '../utils/signInSheetWord';
 import { loadWusataImages, loadWusataLogo } from '../utils/wusataAssets';
-import { widthClearOf, overlapsVertically, fitBrandedTitle } from '../utils/brandedPdfLayout';
+import {
+  widthClearOf,
+  overlapsVertically,
+  fitBrandedTitle,
+  pagesNeedingContinuedNote,
+  needsDuplexPad,
+} from '../utils/brandedPdfLayout';
+import { decodeImage } from '../utils/decodeImage';
 import { buildScheduleWorkbook } from '../utils/buildScheduleWorkbook';
 import { createScheduleSheet, updateScheduleSheet } from '../utils/sheetsExport';
 import { requestSheetsAccess, isGoogleOAuthConfigured } from '../../../lib/googleAuth';
@@ -423,9 +430,7 @@ export default function ExportPanel() {
         canvas.height = slotHpx;
         const ctx = canvas.getContext('2d')!;
 
-        const htmlImg = new Image();
-        htmlImg.src = imgData.dataUrl;
-        await new Promise<void>((resolve) => { htmlImg.onload = () => resolve(); });
+        const htmlImg = await decodeImage(imgData.dataUrl, `template photo ${slot.srcIdx + 1}`);
 
         // "Cover" logic: scale to fill, crop overflow from center
         const imgAspect = htmlImg.naturalWidth / htmlImg.naturalHeight;
@@ -666,17 +671,24 @@ export default function ExportPanel() {
         doc.setTextColor(...textColor);
         doc.text('wusata.org', contentX + contentW / 2, bottomY + 5, { align: 'center' });
 
-        // Add "Continued on Next Page..." on the first page
-        doc.setPage(firstPageNum);
-        doc.setFontSize(9);
-        doc.setFont(FONT_BODY, 'normal');
-        doc.setTextColor(140, 140, 140);
-        doc.text('Continued on Next Page...', contentX + contentW / 2, pageH - 8, { align: 'center' });
-        doc.setPage(doc.getNumberOfPages());
+        // "Continued on Next Page..." goes on every page that HAS a next
+        // content page — so not on the last one, and not at all when the
+        // schedule fits on a single page. It used to be printed on the first
+        // page unconditionally, which meant most suppliers were promised a
+        // continuation and got the blank duplex sheet below instead.
+        const lastContentPage = doc.getNumberOfPages();
+        for (const p of pagesNeedingContinuedNote(firstPageNum, lastContentPage)) {
+          doc.setPage(p);
+          doc.setFontSize(9);
+          doc.setFont(FONT_BODY, 'normal');
+          doc.setTextColor(140, 140, 140);
+          doc.text('Continued on Next Page...', contentX + contentW / 2, pageH - 8, { align: 'center' });
+        }
+        doc.setPage(lastContentPage);
 
         // Pad to even page count for duplex printing
-        const supplierPages = doc.getNumberOfPages() - firstPageNum + 1;
-        if (supplierPages % 2 !== 0) {
+        const supplierPages = lastContentPage - firstPageNum + 1;
+        if (needsDuplexPad(supplierPages)) {
           doc.addPage();
           // Branded blank page — photos only
           photoSlots.forEach((slot, i) => {
@@ -745,9 +757,7 @@ export default function ExportPanel() {
         canvas.width = slotWpx;
         canvas.height = slotHpx;
         const ctx = canvas.getContext('2d')!;
-        const htmlImg = new Image();
-        htmlImg.src = imgData.dataUrl;
-        await new Promise<void>((resolve) => { htmlImg.onload = () => resolve(); });
+        const htmlImg = await decodeImage(imgData.dataUrl, `template photo ${slot.srcIdx + 1}`);
         const imgAspect = htmlImg.naturalWidth / htmlImg.naturalHeight;
         const slotAspect = slotWpx / slotHpx;
         let sx = 0, sy = 0, sw = htmlImg.naturalWidth, sh = htmlImg.naturalHeight;
@@ -942,17 +952,21 @@ export default function ExportPanel() {
         doc.setTextColor(...textColor);
         doc.text('wusata.org', contentX + contentW / 2, bottomY + 5, { align: 'center' });
 
-        // Add "Continued on Next Page..." on the first page
-        doc.setPage(firstPageNum);
-        doc.setFontSize(9);
-        doc.setFont(FONT_BODY, 'normal');
-        doc.setTextColor(140, 140, 140);
-        doc.text('Continued on Next Page...', contentX + contentW / 2, pageH - 8, { align: 'center' });
-        doc.setPage(doc.getNumberOfPages());
+        // Same rule as the supplier export: only a page with another content
+        // page after it says "continued".
+        const lastContentPage = doc.getNumberOfPages();
+        for (const p of pagesNeedingContinuedNote(firstPageNum, lastContentPage)) {
+          doc.setPage(p);
+          doc.setFontSize(9);
+          doc.setFont(FONT_BODY, 'normal');
+          doc.setTextColor(140, 140, 140);
+          doc.text('Continued on Next Page...', contentX + contentW / 2, pageH - 8, { align: 'center' });
+        }
+        doc.setPage(lastContentPage);
 
         // Pad to even page count for duplex printing
-        const buyerPages = doc.getNumberOfPages() - firstPageNum + 1;
-        if (buyerPages % 2 !== 0) {
+        const buyerPages = lastContentPage - firstPageNum + 1;
+        if (needsDuplexPad(buyerPages)) {
           doc.addPage();
           drawPhotos(doc);
         }

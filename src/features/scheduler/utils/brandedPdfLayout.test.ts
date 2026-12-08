@@ -3,6 +3,8 @@ import {
   widthClearOf,
   overlapsVertically,
   fitBrandedTitle,
+  pagesNeedingContinuedNote,
+  needsDuplexPad,
   type Box,
 } from './brandedPdfLayout';
 
@@ -152,5 +154,45 @@ describe('fitBrandedTitle', () => {
         wrap: wrapAt(90.5),
       }),
     ).toThrow(/candidateSizes/);
+  });
+});
+
+describe('pagesNeedingContinuedNote', () => {
+  it('puts no note on a supplier whose schedule fits one page', () => {
+    // The bug: every single-page supplier promised a next page, and the only
+    // thing that followed was the blank sheet added for duplex printing.
+    expect(pagesNeedingContinuedNote(1, 1)).toEqual([]);
+  });
+
+  it('notes the first page when a second page follows', () => {
+    expect(pagesNeedingContinuedNote(1, 2)).toEqual([1]);
+  });
+
+  it('notes every page but the last', () => {
+    expect(pagesNeedingContinuedNote(1, 3)).toEqual([1, 2]);
+  });
+
+  it('works for a supplier starting partway through the document', () => {
+    expect(pagesNeedingContinuedNote(5, 7)).toEqual([5, 6]);
+  });
+
+  it('returns nothing if the range is inverted rather than inventing pages', () => {
+    expect(pagesNeedingContinuedNote(4, 2)).toEqual([]);
+  });
+});
+
+describe('needsDuplexPad', () => {
+  it('pads an odd page count so the next supplier starts on a fresh sheet', () => {
+    expect(needsDuplexPad(1)).toBe(true);
+    expect(needsDuplexPad(3)).toBe(true);
+  });
+
+  it('leaves an even count alone', () => {
+    expect(needsDuplexPad(2)).toBe(false);
+    expect(needsDuplexPad(4)).toBe(false);
+  });
+
+  it('does not pad an empty run', () => {
+    expect(needsDuplexPad(0)).toBe(false);
   });
 });

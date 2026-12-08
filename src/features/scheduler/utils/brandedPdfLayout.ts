@@ -43,6 +43,35 @@ export function overlapsVertically(baselineY: number, fontSizePt: number, box: B
   return top < box.y + box.h && baselineY > box.y;
 }
 
+/**
+ * Which of a supplier's pages should carry "Continued on Next Page...".
+ *
+ * Every page that has another CONTENT page after it, which means: not the
+ * last one, and none at all when the schedule fits on a single page. The
+ * blank sheet appended for duplex printing is not a continuation — promising
+ * one and delivering a blank sheet is exactly how this used to read, on the
+ * majority of suppliers.
+ *
+ * Both bounds are 1-based jsPDF page numbers and `lastContentPage` is
+ * inclusive.
+ */
+export function pagesNeedingContinuedNote(
+  firstPage: number,
+  lastContentPage: number,
+): number[] {
+  const pages: number[] = [];
+  for (let p = firstPage; p < lastContentPage; p++) pages.push(p);
+  return pages;
+}
+
+/**
+ * Whether to append a blank sheet so the next supplier starts on the front of
+ * a new sheet when the deck is printed double-sided.
+ */
+export function needsDuplexPad(contentPageCount: number): boolean {
+  return contentPageCount > 0 && contentPageCount % 2 !== 0;
+}
+
 export interface TitleFit {
   fontSize: number;
   lines: string[];
