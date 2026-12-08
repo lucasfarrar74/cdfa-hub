@@ -144,3 +144,86 @@ describe('generateRankedSchedule', () => {
     });
   });
 });
+
+describe('generateRankedSchedule - availability windows', () => {
+  const almondConfig = (): EventConfig => ({
+    id: 'e1',
+    name: 'Almond Board B2B',
+    startDate: '2026-12-10',
+    endDate: '2026-12-10',
+    startTime: '09:00',
+    endTime: '13:00',
+    defaultMeetingDuration: 15,
+    breaks: [],
+    schedulingStrategy: 'ranked',
+    fairnessFloor: 6,
+  });
+
+  it('honours availability on the real event shape', () => {
+    // 09:00-13:00 is 16 slots. Everyone starts at 10:00 except one supplier
+    // with a hard 11:00 stop, so 09:00-09:45 belongs to that supplier alone.
+    const buyers = Array.from({ length: 15 }, (_, i) => makeBuyer(`b${i + 1}`));
+    const ranks = ranked('b1', 'b2', 'b3', 'b4', 'b5');
+    const willingTail = ['b6', 'b7', 'b8'].map(buyerId => ({ buyerId }));
+
+    const late = Array.from({ length: 18 }, (_, i) =>
+      makeSupplier({
+        id: `late${i + 1}`, companyName: `late${i + 1}`, meetingDuration: 15,
+        rankedPreferences: [...ranks, ...willingTail],
+        availableFrom: '10:00', availableTo: '13:01',
+      }),
+    );
+    const primex = makeSupplier({
+      id: 'primex', companyName: 'Primex', meetingDuration: 15,
+      rankedPreferences: [...ranks, ...willingTail],
+      availableFrom: '09:00', availableTo: '11:00',
+    });
+
+    const result = generateRankedSchedule(almondConfig(), [...late, primex], buyers);
+    const slotById = new Map(result.timeSlots.map(s => [s.id, s]));
+    const hhmm = (id: string) => {
+      const d = slotById.get(id)!.startTime as Date;
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+
+    expect(result.timeSlots).toHaveLength(16);
+    expect(findAllDoubleBookings(result.meetings)).toEqual([]);
+
+    // 100 is the ceiling, not an arbitrary number. Only b1..b8 appear on any
+    // form, so the 12 shared slots hold 8 x 12 = 96 meetings, and the four
+    // 09:00-09:45 slots can only ever hold Primex. Primex takes 8 in total,
+    // four of them from the shared region, leaving 92 there: 92 + 8 = 100.
+    expect(result.meetings).toHaveLength(100);
+
+    // No supplier is ever scheduled outside its stated window.
+    for (const m of result.meetings) {
+      const t = hhmm(m.timeSlotId);
+      if (m.supplierId === 'primex') {
+        expect(t >= '09:00' && t < '11:00', `primex @ ${t}`).toBe(true);
+      } else {
+        expect(t >= '10:00', `${m.supplierId} @ ${t}`).toBe(true);
+      }
+    }
+
+    // The early slots can only hold the one supplier available then.
+    const early = result.meetings.filter(m => hhmm(m.timeSlotId) < '10:00');
+    expect(early.every(m => m.supplierId === 'primex')).toBe(true);
+
+    // Primex needs all 8 of its slots and must not be starved of them.
+    expect(result.meetings.filter(m => m.supplierId === 'primex')).toHaveLength(8);
+  });
+
+  it('still uses the guaranteed placer when nobody sets a window', () => {
+    const buyers = Array.from({ length: 6 }, (_, i) => makeBuyer(`b${i + 1}`));
+    const suppliers = Array.from({ length: 4 }, (_, i) =>
+      makeSupplier({
+        id: `s${i + 1}`, companyName: `s${i + 1}`, meetingDuration: 15,
+        rankedPreferences: ranked('b1', 'b2', 'b3'),
+      }),
+    );
+    const result = generateRankedSchedule(almondConfig(), suppliers, buyers);
+    expect(result.unscheduledPairs).toEqual([]);
+    expect(findAllDoubleBookings(result.meetings)).toEqual([]);
+    expect(result.meetings).toHaveLength(12);
+  });
+});

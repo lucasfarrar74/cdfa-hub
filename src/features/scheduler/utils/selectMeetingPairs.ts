@@ -49,6 +49,14 @@ export interface SelectMeetingPairsInput {
   slotCount: number;
   /** Minimum meetings per supplier to aim for before spending on rank value. */
   floor: number;
+  /**
+   * How many slots each supplier can actually attend, when they have an
+   * availability window. A supplier available for 8 of 16 slots must not be
+   * given 9 meetings: the extra could never be placed inside their window, so
+   * it would surface as an unplaced pair instead of going to someone who could
+   * use it. Suppliers absent from the map are capped at `slotCount` as before.
+   */
+  allowedSlotsBySupplier?: Map<string, number>;
 }
 
 export interface SelectMeetingPairsResult {
@@ -96,9 +104,14 @@ export function selectMeetingPairs({
   buyers,
   slotCount,
   floor,
+  allowedSlotsBySupplier,
 }: SelectMeetingPairsInput): SelectMeetingPairsResult {
   const buyerIds = new Set(buyers.map(b => b.id));
   const effectiveFloor = Math.min(floor, slotCount);
+
+  /** A supplier can hold at most as many meetings as it has attendable slots. */
+  const capFor = (supplierId: string): number =>
+    Math.min(slotCount, allowedSlotsBySupplier?.get(supplierId) ?? slotCount);
 
   // --- Eligible candidates. Anything not on the form is never eligible. ---
   const bySupplier = new Map<string, Candidate[]>();
@@ -126,7 +139,7 @@ export function selectMeetingPairs({
 
   const canTake = (c: Candidate): boolean =>
     !taken.has(pairKey(c.supplierId, c.buyerId)) &&
-    (supplierLoad.get(c.supplierId) ?? 0) < slotCount &&
+    (supplierLoad.get(c.supplierId) ?? 0) < capFor(c.supplierId) &&
     (buyerLoad.get(c.buyerId) ?? 0) < slotCount;
 
   const take = (c: Candidate): void => {
@@ -142,7 +155,15 @@ export function selectMeetingPairs({
   };
 
   // --- Phase A: the fairness floor, most-constrained supplier first. ---
+  // Tightest availability window first, then fewest eligible buyers. A
+  // supplier who can attend 8 slots and wants 8 meetings has no slack at all,
+  // and must be served before one who wants 8 but can attend 12 -- otherwise
+  // the flexible suppliers consume the contested slots and the constrained one
+  // is left with meetings it physically cannot attend. Where nobody has a
+  // window every cap is slotCount, this key ties, and the order is unchanged.
   const order = [...suppliers].sort((a, b) => {
+    const capDiff = capFor(a.id) - capFor(b.id);
+    if (capDiff !== 0) return capDiff;
     const diff = (bySupplier.get(a.id)?.length ?? 0) - (bySupplier.get(b.id)?.length ?? 0);
     return diff !== 0 ? diff : a.id.localeCompare(b.id);
   });
@@ -179,6 +200,10 @@ export function selectMeetingPairs({
       if (available.length === 0) break;
       available.sort(
         (x, y) =>
+          // Same reasoning as Phase A's order: the supplier with the least room
+          // to manoeuvre is topped up first, because buyer capacity runs out
+          // and whoever is served last simply does not get the meeting.
+          capFor(x.supplierId) - capFor(y.supplierId) ||
           (supplierLoad.get(x.supplierId) ?? 0) - (supplierLoad.get(y.supplierId) ?? 0) ||
           (buyerLoad.get(x.buyerId) ?? 0) - (buyerLoad.get(y.buyerId) ?? 0) ||
           x.supplierId.localeCompare(y.supplierId) ||

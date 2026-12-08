@@ -246,3 +246,46 @@ describe('selectMeetingPairs - gap-fill (Phase C)', () => {
     expect(new Set(keySet(selected)).size).toBe(selected.length);
   });
 });
+
+describe('selectMeetingPairs - per-supplier slot caps', () => {
+  it('caps a supplier at the number of slots it can actually attend', () => {
+    // A supplier available for only 4 of 12 slots must not be given 12
+    // meetings; the extra ones could never be placed inside their window.
+    const { diagnostics } = selectMeetingPairs({
+      suppliers: [responder('tight', ranked('b1', 'b2', 'b3', 'b4', 'b5'))],
+      buyers: buyersUpTo(10),
+      slotCount: 12,
+      floor: 6,
+      allowedSlotsBySupplier: new Map([['tight', 4]]),
+    });
+    expect(diagnostics.perSupplier[0].selectedCount).toBe(4);
+  });
+
+  it('leaves suppliers absent from the map capped at slotCount', () => {
+    const { diagnostics } = selectMeetingPairs({
+      suppliers: [
+        responder('tight', ranked('b1', 'b2', 'b3', 'b4', 'b5')),
+        responder('free', ranked('b1', 'b2', 'b3', 'b4', 'b5')),
+      ],
+      buyers: buyersUpTo(10),
+      slotCount: 12,
+      floor: 0,
+      allowedSlotsBySupplier: new Map([['tight', 2]]),
+    });
+    const by = (id: string) => diagnostics.perSupplier.find(d => d.supplierId === id)!;
+    expect(by('tight').selectedCount).toBe(2);
+    expect(by('free').selectedCount).toBe(5);
+  });
+
+  it('behaves exactly as before when no map is given', () => {
+    const input = {
+      suppliers: [responder('s1', ranked('b1', 'b2', 'b3'))],
+      buyers: buyersUpTo(5),
+      slotCount: 12,
+      floor: 6,
+    };
+    const withoutMap = selectMeetingPairs(input);
+    const withEmptyMap = selectMeetingPairs({ ...input, allowedSlotsBySupplier: new Map() });
+    expect(keySet(withEmptyMap.selected)).toEqual(keySet(withoutMap.selected));
+  });
+});
