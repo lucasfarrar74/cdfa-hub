@@ -73,18 +73,30 @@ export default function PreferencesPanel() {
     updateSupplier(selectedSupplier, { preferenceList: [] });
   };
 
-  const setBuyerRank = (buyerId: string, rank: number | undefined, willing: boolean) => {
+  /**
+   * A buyer is in exactly one of three states. Modelling them as one value
+   * rather than a rank plus a willing flag is what makes every transition a
+   * single change and every combination valid -- the previous pair of controls
+   * could not express "demote a ranked buyer to willing" at all.
+   */
+  type BuyerState = 'none' | 'willing' | number;
+
+  const setBuyerState = (buyerId: string, state: BuyerState) => {
     if (!currentSupplier) return;
 
     const others = (currentSupplier.rankedPreferences ?? []).filter(p => p.buyerId !== buyerId);
-    const next = willing || rank !== undefined
-      ? [...others, rank === undefined ? { buyerId } : { buyerId, rank }]
-      : others;
+    const next =
+      state === 'none'
+        ? others
+        : [...others, state === 'willing' ? { buyerId } : { buyerId, rank: state }];
 
     const sorted = next
       .slice()
       .sort((a, b) => (a.rank ?? MAX_RANK + 1) - (b.rank ?? MAX_RANK + 1));
 
+    // The legacy fields must be written with the ranked list every time: they
+    // are what canSupplierMeetBuyer reads, so drift between them silently
+    // breaks hard exclude.
     updateSupplier(currentSupplier.id, {
       rankedPreferences: sorted,
       ...deriveLegacyPreferenceFields(sorted),
@@ -258,40 +270,38 @@ export default function PreferencesPanel() {
             {rankedMode && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Rank buyers 1&ndash;{MAX_RANK}, or mark &quot;willing&quot;. Unmarked buyers are never
-                  scheduled.
+                  Set each buyer to a rank (1&ndash;{MAX_RANK}), &quot;Also willing&quot;, or
+                  &quot;Not scheduled&quot;. A buyer left as Not scheduled is never scheduled.
                 </label>
                 <div className="border border-gray-200 dark:border-gray-700 rounded-md max-h-80 overflow-y-auto divide-y divide-gray-200 dark:divide-gray-700">
                   {buyers.map(buyer => {
                     const pref = currentSupplier.rankedPreferences?.find(p => p.buyerId === buyer.id);
+                    const value = !pref ? '' : pref.rank == null ? 'willing' : String(pref.rank);
+                    // Colour by state so a column of buyers scans at a glance.
+                    const tone = !pref
+                      ? 'text-gray-400 dark:text-gray-500'
+                      : pref.rank == null
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-blue-700 dark:text-blue-300 font-medium';
                     return (
                       <div key={buyer.id} className="flex items-center gap-3 px-3 py-2">
                         <select
-                          value={pref?.rank ?? ''}
-                          onChange={e =>
-                            setBuyerRank(
+                          value={value}
+                          onChange={e => {
+                            const v = e.target.value;
+                            setBuyerState(
                               buyer.id,
-                              e.target.value === '' ? undefined : Number(e.target.value),
-                              false,
-                            )
-                          }
-                          className="w-16 px-2 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100"
+                              v === '' ? 'none' : v === 'willing' ? 'willing' : Number(v),
+                            );
+                          }}
+                          className={`w-36 px-2 py-1 text-sm border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 ${tone}`}
                         >
-                          <option value="">&mdash;</option>
+                          <option value="">Not scheduled</option>
+                          <option value="willing">Also willing</option>
                           {Array.from({ length: MAX_RANK }, (_, i) => i + 1).map(r => (
                             <option key={r} value={r}>{r}</option>
                           ))}
                         </select>
-                        <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400">
-                          <input
-                            type="checkbox"
-                            checked={!!pref && pref.rank == null}
-                            disabled={!!pref?.rank}
-                            onChange={e => setBuyerRank(buyer.id, undefined, e.target.checked)}
-                            className="rounded"
-                          />
-                          willing
-                        </label>
                         <span className="text-sm text-gray-900 dark:text-gray-100 truncate">{buyer.name}</span>
                         <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
                           ({buyer.organization})
@@ -301,7 +311,11 @@ export default function PreferencesPanel() {
                   })}
                 </div>
                 <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-                  {currentSupplier.rankedPreferences?.length ?? 0} buyer(s) selected
+                  {currentSupplier.rankedPreferences?.filter(p => p.rank != null).length ?? 0} ranked
+                  {' · '}
+                  {currentSupplier.rankedPreferences?.filter(p => p.rank == null).length ?? 0} willing
+                  {' · '}
+                  {buyers.length - (currentSupplier.rankedPreferences?.length ?? 0)} not scheduled
                 </p>
               </div>
             )}
