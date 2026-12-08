@@ -49,6 +49,7 @@ export default function PreferenceFormPanel() {
     noPrefCount: number;
     unmatchedBuyers: number;
     belowMinimum?: boolean;
+    recovered?: number;
     warnings?: string[];
   }> | null>(null);
   const [parsedFiles, setParsedFiles] = useState<ParsedPreferences[]>([]);
@@ -206,6 +207,7 @@ export default function PreferenceFormPanel() {
       noPrefCount: 0,
       unmatchedBuyers: 0,
       belowMinimum: p.belowMinimum,
+      recovered: p.recoveredCount,
       warnings: p.warnings,
     }));
 
@@ -485,7 +487,19 @@ export default function PreferenceFormPanel() {
                           <span className="text-red-600 dark:text-red-400 text-xs font-medium">Not found</span>
                         )}
                       </td>
-                      <td className="px-4 py-2 text-right text-sm text-green-600 dark:text-green-400">{r.meetCount}</td>
+                      <td className="px-4 py-2 text-right text-sm text-green-600 dark:text-green-400">
+                        {r.meetCount}
+                        {/* A form that needed interpreting should be visible at a
+                            glance, not only in the warnings block below. */}
+                        {!!r.recovered && (
+                          <span
+                            className="ml-1.5 text-xs font-medium text-amber-600 dark:text-amber-400"
+                            title="Selections kept only because the importer interpreted an imperfect entry"
+                          >
+                            ({r.recovered} recovered)
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-2 text-right text-sm text-red-600 dark:text-red-400">{r.excludeCount}</td>
                       <td className="px-4 py-2 text-right text-sm text-gray-500 dark:text-gray-400">{r.noPrefCount}</td>
                     </tr>
